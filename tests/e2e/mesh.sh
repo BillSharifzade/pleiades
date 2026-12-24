@@ -116,13 +116,14 @@ wait "$sb" || fail "transfer n4 -> n2 corrupted or incomplete"
 log "3. two 16 MiB TCP transfers verified by SHA-256 ($(cat "$WORK/xfer_a"); $(cat "$WORK/xfer_b"))"
 
 # --- 4. loss and delay ------------------------------------------------------------------------
-if tc qdisc add dev vh1 root netem delay 2ms loss 2% 2>/dev/null; then
-  for i in 2 3 4; do tc qdisc add dev "vh$i" root netem delay 2ms loss 2%; done
-  for i in $(seq 1 $N); do in_ns "$i" tc qdisc add dev eth0 root netem delay 2ms loss 2%; done
-  out=$(in_ns 1 ping -c 60 -i 0.05 -W 2 -q 10.77.0.2 || true)
-  loss=$(printf '%s' "$out" | sed -n 's/.* \([0-9.]*\)% packet loss.*/\1/p')
-  log "4. with 2% loss each way on every link: ping loss ${loss:-?}%"
-  awk -v l="${loss:-100}" 'BEGIN { exit !(l < 30) }' || fail "far more loss than netem adds"
+if tc qdisc add dev vh1 root netem delay 2ms loss 1% 2>/dev/null; then
+  for i in 2 3 4; do tc qdisc add dev "vh$i" root netem delay 2ms loss 1%; done
+  for i in $(seq 1 $N); do in_ns "$i" tc qdisc add dev eth0 root netem delay 2ms loss 1%; done
+  loss_of() { sed -n 's/.* \([0-9.]*\)% packet loss.*/\1/p'; }
+  base=$(in_ns 1 ping -c 300 -i 0.02 -W 2 -q 192.168.50.2 | loss_of)
+  loss=$(in_ns 1 ping -c 300 -i 0.02 -W 2 -q 10.77.0.2 | loss_of)
+  log "4. 2 ms delay and 1% loss on every interface: ping loss ${base:-?}% on the bare network, ${loss:-?}% through the mesh"
+  awk -v l="${loss:-100}" -v b="${base:-0}" 'BEGIN { exit !(l < b + 12) }' || fail "the mesh loses far more than the network under it"
   in_ns 2 python3 "$HERE/xfer.py" serve 10.77.0.2 5003 $((8 * 1024 * 1024)) >"$WORK/xfer_c" 2>&1 &
   sc=$!
   sleep 1
@@ -153,7 +154,7 @@ start_node 2
 back() { [ "$(connected 2)" -eq 2 ] && [ "$(connected 1)" -eq 2 ]; }
 wait_for "n2 to rejoin after a restart" 60 back
 in_ns 1 ping -c 2 -W 2 -q 10.77.0.2 >/dev/null || fail "n2 unreachable after restart"
-grep -q 'member list v2' "$WORK/log2" || fail "restarted n2 did not use the saved v2 list"
+grep -q 'n2 up:.*list v2' "$WORK/log2" || fail "restarted n2 did not use the saved v2 list"
 log "6. a restarted node rejoined, with the list it had saved"
 
 log "all checks passed"
