@@ -215,10 +215,13 @@ impl SimNet {
         n.enqueue(at, from, to, data.to_vec());
     }
 
-    /// The earliest time a queued datagram becomes deliverable.
-    pub fn next_delivery(&self) -> Time {
+    /// The earliest time after `after` at which a queued datagram becomes deliverable.
+    ///
+    /// Datagrams already due are not counted: a node drains its own inbox before time moves, so what
+    /// remains is waiting for an endpoint that a test holds and reads whenever it likes.
+    pub fn next_delivery_after(&self, after: Time) -> Time {
         let n = self.inner.borrow();
-        n.queues.values().filter_map(|q| q.keys().next().map(|(t, _)| *t)).min().unwrap_or(Time::NEVER)
+        n.queues.values().flat_map(|q| q.keys().map(|(t, _)| *t)).filter(|t| *t > after).min().unwrap_or(Time::NEVER)
     }
 
     fn send(&self, from: SocketAddr, to: SocketAddr, data: &[u8]) {
@@ -531,7 +534,7 @@ impl Sim {
                 .map(|n| n.rt.node.next_timeout())
                 .min()
                 .unwrap_or(Time::NEVER)
-                .min(self.net.next_delivery());
+                .min(self.net.next_delivery_after(self.clock.now()));
             if next > end {
                 self.clock.move_to(end);
                 return;

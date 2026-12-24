@@ -80,8 +80,8 @@ Each side answers the other's initiation as responder and finishes its own as in
 sessions per direction pair, each side sends on the newest one it can, and both decrypt on all. The test
 `both_sides_starting_a_handshake_at_once_converge` checks 20 seeds with crossing messages: traffic arrives
 once each way, at most four handshakes happen, and no handshake follows later. To avoid doing this on every
-start, only the member with the lower public key starts a handshake on its own when both members have
-endpoints; the other waits for traffic.
+start, a member starts a handshake on its own only if the other has an endpoint and either it has none or its
+key is the lower of the two; otherwise it waits for traffic.
 
 **Retries.** An unanswered initiation is repeated with a new ephemeral key and timestamp after 2 s, then
 4, 8, 16 s, until 60 s have passed. After that the peer is reported `unreachable` and a member that
@@ -109,10 +109,13 @@ with cheap packets.
 5. **Hard cap.** At most `handshake_hard_cap` (400) initiations per second are processed in total, cookie or
    not.
 
-The `handshake_flood_is_bounded` test sends 5000 garbage and 5000 well-formed initiations from thousands of
-spoofed addresses within one instant and checks the number that reached the Diffie-Hellman step against the
-budget, then shows an attacker that can read cookies is held to the per-address burst, and finally that a
-legitimate member restarting during the flood still connects.
+`handshake_flood_does_bounded_work` runs four attacks against one node. (1) 5000 datagrams that fail `mac1`: no
+public-key work is done. (2) 5000 well-formed initiations from as many spoofed addresses in one instant: at
+most the budget's burst is processed and the rest get a retry. (3) One address that can read its cookie sends
+100 initiations in one instant: at most its per-address burst is processed. (4) For 6 s of simulated time, 20
+spoofed initiations every 10 ms (twenty times the budget) plus the cookie-capable address: total work stays
+within the budget plus the per-address allowance, and a legitimate member that restarts in the middle and
+has a packet queued still connects and delivers it.
 
 The cookie scheme is modelled on WireGuard's. It uses the same primitives (keyed BLAKE2s) but is not
 WireGuard's exact construction: cookies travel in the clear (as in DTLS's HelloVerifyRequest and QUIC's

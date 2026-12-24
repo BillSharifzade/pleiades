@@ -31,6 +31,8 @@ pub struct Stats {
     pub drop_unknown_member: u64,
     /// Initiations with an old timestamp, or too soon after the last.
     pub drop_replayed_handshake: u64,
+    /// Cookie replies that do not answer one of our handshakes or fail their tag.
+    pub drop_bad_retry: u64,
     /// Data for a session we do not have.
     pub drop_unknown_session: u64,
     /// Data for a session past its lifetime.

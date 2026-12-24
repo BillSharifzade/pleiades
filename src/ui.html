@@ -157,7 +157,7 @@ function render() {
     rows.append(tr);
   }
   const st = S.stats, up = S.peers.filter((p) => p.state === "connected").length;
-  const refused = st.drop_malformed + st.drop_bad_mac1 + st.drop_rate_limited + st.drop_handshake_failed + st.drop_unknown_member + st.drop_replayed_handshake + st.drop_unknown_session + st.drop_expired_session + st.drop_replay + st.drop_decrypt + st.drop_spoofed_source + st.drop_wrong_destination + st.drop_bad_frame;
+  const refused = st.drop_malformed + st.drop_bad_mac1 + st.drop_rate_limited + st.drop_handshake_failed + st.drop_unknown_member + st.drop_replayed_handshake + st.drop_bad_retry + st.drop_unknown_session + st.drop_expired_session + st.drop_replay + st.drop_decrypt + st.drop_spoofed_source + st.drop_wrong_destination + st.drop_bad_frame;
   const dl = $("#stats"); dl.replaceChildren();
   for (const [k, v] of [["connected", up + " of " + S.peers.length], ["packets sent", st.tx_packets], ["packets received", st.rx_packets], ["handshakes", st.handshakes_started + st.handshakes_accepted], ["refused datagrams", refused], ["spoofed sources refused", st.drop_spoofed_source], ["sessions wiped", st.sessions_wiped], ["subnet", n.subnet]]) {
     dl.append(el("dt", null, k), el("dd", null, String(v)));

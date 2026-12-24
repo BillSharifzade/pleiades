@@ -95,6 +95,7 @@ pub fn table(s: &Snapshot, color: bool) -> String {
         + st.drop_handshake_failed
         + st.drop_unknown_member
         + st.drop_replayed_handshake
+        + st.drop_bad_retry
         + st.drop_unknown_session
         + st.drop_expired_session
         + st.drop_replay

@@ -55,7 +55,7 @@ impl ReplayWindow {
         }
         if counter >= self.next {
             // Clear every word the window slides across.
-            let old_top = self.next / 64;
+            let old_top = self.next.saturating_sub(1) / 64;
             let new_top = counter / 64;
             let span = (new_top - old_top).min(WORDS as u64);
             for i in 1..=span {
@@ -128,6 +128,16 @@ mod tests {
         assert!(!w.commit(99));
         assert!(!w.commit(1 << 40));
         assert!(w.commit((1 << 40) + 1));
+    }
+
+    #[test]
+    fn word_boundary_does_not_keep_stale_bits() {
+        // The highest counter sits at the end of a word; the next word must be cleared when entered.
+        let mut w = ReplayWindow::new();
+        assert!(w.commit(1744));
+        assert!(w.commit(3775));
+        assert!(w.commit(3793));
+        assert!(w.commit(3792));
     }
 
     #[test]

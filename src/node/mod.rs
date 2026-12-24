@@ -469,12 +469,19 @@ impl Node {
     }
 
     fn on_retry(&mut self, now: Time, r: &wire::Retry, out: &mut Output) {
-        let Some(&pid) = self.by_index.get(&r.receiver) else { return };
+        let Some(&pid) = self.by_index.get(&r.receiver) else {
+            self.stats.drop_bad_retry += 1;
+            return;
+        };
         let retry = self.cfg.handshake_retry;
         let Some(peer) = peer_mut!(self, pid) else { return };
         let key = *peer.key();
-        let Some(f) = peer.flight.as_mut().filter(|f| f.idx == r.receiver && !f.cookie_used) else { return };
+        let Some(f) = peer.flight.as_mut().filter(|f| f.idx == r.receiver && !f.cookie_used) else {
+            self.stats.drop_bad_retry += 1;
+            return;
+        };
         if !wire::retry_is_authentic(r, &key, &f.mac1) {
+            self.stats.drop_bad_retry += 1;
             return;
         }
         wire::attach_cookie(&mut f.datagram, &r.cookie);
@@ -837,19 +844,22 @@ impl Node {
             peer.up = false;
             out.events.push(Event::PeerDown(peer.member.name.clone()));
         }
-        if let Some(f) = &peer.flight {
-            if now >= f.retry_at {
-                let (started, attempt, idx) = (f.started, f.attempt, f.idx);
-                if now.since(started) >= cfg.handshake_give_up {
-                    peer.flight = None;
-                    peer.given_up = true;
-                    peer.next_attempt = now + cfg.handshake_give_up / 2;
-                    peer.queue.clear();
-                    self.by_index.remove(&idx);
-                } else {
-                    self.launch_handshake(now, pid, started, attempt + 1, out);
-                }
+        if let Some(f) = &peer.flight
+            && now >= f.retry_at
+        {
+            let (started, attempt, idx) = (f.started, f.attempt, f.idx);
+            if now.since(started) >= cfg.handshake_give_up {
+                peer.flight = None;
+                peer.given_up = true;
+                peer.next_attempt = now + cfg.handshake_give_up / 2;
+                peer.queue.clear();
+                self.by_index.remove(&idx);
+            } else {
+                self.launch_handshake(now, pid, started, attempt + 1, out);
             }
+        }
+        let Some(peer) = self.peers.get(pid).and_then(Option::as_ref) else { return };
+        if peer.flight.is_some() && !usable {
             return;
         }
         let (eager, has_endpoint, queued, next_attempt) =

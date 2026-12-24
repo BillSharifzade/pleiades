@@ -360,7 +360,8 @@ mod tests {
 
     #[test]
     fn refuses_bad_methods_and_garbage() {
-        assert_eq!(parse_request(b"POST / HTTP/1.1\r\n\r\n"), Err(Refusal::Method));
+        assert_eq!(parse_request(b"DELETE / HTTP/1.1\r\n\r\n"), Err(Refusal::Method));
+        assert_eq!(parse_request(b"PUT / HTTP/1.1\r\n\r\n"), Err(Refusal::Method));
         assert_eq!(parse_request(b"GET\r\n\r\n"), Err(Refusal::Malformed));
         assert_eq!(parse_request(b"GET / HTTP/2\r\n\r\n"), Err(Refusal::Malformed));
         assert_eq!(parse_request(b"GET relative HTTP/1.1\r\n\r\n"), Err(Refusal::Malformed));

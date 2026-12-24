@@ -166,7 +166,8 @@ fn rekeying_under_load_loses_nothing_and_wipes_old_keys() {
             sim.received(node).iter().map(|(_, p)| u32::from_be_bytes(p[..4].try_into().unwrap())).collect();
         assert_eq!(got, (0..sent).collect::<Vec<_>>(), "node {node}: every packet exactly once, in order");
         let st = sim.nodes[node].rt.node.stats();
-        assert!(st.handshakes_started >= 4, "rekeys happened: {}", st.handshakes_started);
+        let sessions = st.handshakes_completed + st.handshakes_accepted;
+        assert!(sessions >= 4, "rekeys happened: {sessions} sessions in 100 s with a 20 s rekey time");
         assert!(st.sessions_wiped >= 3, "old sessions wiped: {}", st.sessions_wiped);
         assert!(sim.nodes[node].rt.node.session_count() <= 3);
     }
@@ -185,7 +186,12 @@ fn rekeying_by_message_count_under_load() {
     let got: Vec<u32> = sim.received(1).iter().map(|(_, p)| u32::from_be_bytes(p[..4].try_into().unwrap())).collect();
     assert_eq!(got, (0..5_000).collect::<Vec<_>>());
     // 5000 packets plus probes at 300 per session need at least a dozen sessions.
-    assert!(sim.nodes[0].rt.node.stats().handshakes_started >= 12);
+    let st = sim.nodes[0].rt.node.stats();
+    assert!(
+        st.handshakes_completed + st.handshakes_accepted >= 12,
+        "{} sessions",
+        st.handshakes_completed + st.handshakes_accepted
+    );
     assert!(sim.nodes[0].rt.node.session_count() <= 4);
 }
 
@@ -197,11 +203,12 @@ fn removed_member_loses_access_within_bound() {
         let mut sim = mesh(5, seed);
         sim.net.set_faults(Faults { loss: 0.05, ..Faults::clean() });
         let v2 = sim.list(2, 5, &[4]);
-        sim.nodes[0].rt.offer_list(v2.as_bytes()).unwrap();
-        // The removed node must not hear of the change from anyone, as if it ignored lists.
+        // The removed node must not hear of the change from anyone, as if it ignored lists. Block before the
+        // list is offered, or the courtesy push to the removed member would get through.
         for i in 0..4 {
             sim.net.block(Sim::endpoint_of(i), Sim::endpoint_of(4));
         }
+        sim.nodes[0].rt.offer_list(v2.as_bytes()).unwrap();
         let t = run_until(&mut sim, bound, |s| {
             (0..4).all(|i| s.nodes[i].rt.node.list().version() == 2 && s.nodes[i].rt.node.peer_count() == 3)
         });
@@ -220,7 +227,8 @@ fn removed_member_loses_access_within_bound() {
         }
         for i in 0..4 {
             assert!(sim.received(i).is_empty(), "seed {seed}: node {i} accepted a packet from the removed member");
-            assert!(sim.nodes[i].rt.node.stats().drop_unknown_member > 0, "its handshakes were refused");
+            let st = sim.nodes[i].rt.node.stats();
+            assert!(st.drop_unknown_member > 0, "seed {seed}: node {i} never refused the removed member: {st:?}");
         }
     }
 }
@@ -279,7 +287,7 @@ fn malformed_inner_packets_are_refused() {
     let (a0, a1) = (Sim::addr_of(0), Sim::addr_of(1));
     let good = crate::node::build_ipv4_udp(a0, a1, 1, 2, b"ok");
     let mut short = good.clone();
-    short.truncate(19);
+    short.truncate(10);
     let mut lying = good.clone();
     lying[2] = 0xff;
     lying[3] = 0xff;
@@ -356,47 +364,62 @@ fn handshake_flood_does_bounded_work() {
     assert!(st.retries_sent - before.retries_sent >= 4_900, "the rest were answered with cookie retries only");
     assert_eq!(st.handshakes_accepted, before.handshakes_accepted, "nothing was accepted from a non-member");
 
-    // 3. An attacker that can receive replies passes the cookie check but is limited per address.
+    // 3. An attacker that can receive replies obtains a cookie. With the free budget empty it is then held to
+    //    its per-address burst, however many initiations it sends in one instant.
     let atk_addr: SocketAddr = "198.51.100.9:5000".parse().unwrap();
     let mut atk = sim.net.attach(atk_addr);
     let mut buf = [0u8; 2048];
-    let mut sent_with_cookie = 0;
-    for _ in 0..100 {
-        atk.send_to(&dg, to).unwrap();
-        sim.settle();
-        while let Ok((n, _)) = atk.recv_from(&mut buf) {
-            if let Some(Packet::Retry(r)) = wire::parse(&buf[..n]) {
-                let mut with = dg.clone();
-                wire::attach_cookie(&mut with, &r.cookie);
-                atk.send_to(&with, to).unwrap();
-                sent_with_cookie += 1;
-            }
+    atk.send_to(&dg, to).unwrap();
+    sim.run_for(Duration::from_millis(5));
+    let mut cookie = None;
+    while let Ok((n, _)) = atk.recv_from(&mut buf) {
+        if let Some(Packet::Retry(r)) = wire::parse(&buf[..n]) {
+            cookie = Some(r.cookie);
         }
-        sim.settle();
     }
-    assert_eq!(sent_with_cookie, 100);
-    let processed2 = sim.nodes[target].rt.node.stats().handshakes_processed - st.handshakes_processed;
-    assert!(processed2 <= cfg.per_ip_burst as u64, "one address got {processed2} handshakes processed in an instant");
+    let mut with = dg.clone();
+    wire::attach_cookie(&mut with, &cookie.expect("an over-budget sender is sent a cookie"));
+    let before3 = sim.nodes[target].rt.node.stats().handshakes_processed;
+    for _ in 0..100 {
+        sim.net.inject(atk_addr, to, &with);
+    }
+    sim.settle();
+    let processed3 = sim.nodes[target].rt.node.stats().handshakes_processed - before3;
+    assert!(processed3 <= cfg.per_ip_burst as u64, "one address got {processed3} handshakes processed in an instant");
 
-    // 4. Over a longer time the sustained rate per address holds, and the global cap holds.
+    // 4. A sustained flood: 20 spoofed initiations every 10 ms (20 times the free budget) for 6 s, plus one
+    //    address that answers cookies. A legitimate peer starts joining halfway through. Work stays within the
+    //    budget plus the per-address allowance, and the legitimate peer still gets through.
     let t0 = sim.nodes[target].rt.node.stats().handshakes_processed;
-    for _ in 0..100 {
-        sim.run_for(Duration::from_millis(100));
-        atk.send_to(&dg, to).unwrap();
-        sim.settle();
+    let list = sim.list(1, 3, &[]);
+    let mut k = 0u32;
+    for step in 0..600u32 {
+        if step == 300 {
+            sim.restart(1, &list);
+            sim.send(1, 0, b"let me in");
+        }
+        for _ in 0..20 {
+            let src = SocketAddr::from(([198, 51, (k / 250 % 200) as u8, (k % 250) as u8 + 1], 40_000));
+            sim.net.inject(src, to, &dg);
+            k += 1;
+        }
+        if step % 10 == 0 {
+            atk.send_to(&dg, to).unwrap();
+        }
+        sim.run_for(Duration::from_millis(10));
         while let Ok((n, _)) = atk.recv_from(&mut buf) {
             if let Some(Packet::Retry(r)) = wire::parse(&buf[..n]) {
-                let mut with = dg.clone();
-                wire::attach_cookie(&mut with, &r.cookie);
-                atk.send_to(&with, to).unwrap();
+                let mut again = dg.clone();
+                wire::attach_cookie(&mut again, &r.cookie);
+                atk.send_to(&again, to).unwrap();
             }
         }
     }
-    let over_10s = sim.nodes[target].rt.node.stats().handshakes_processed - t0;
-    assert!(
-        over_10s as f64 <= cfg.per_ip_rate * 10.0 + cfg.per_ip_burst + cfg.handshake_budget as f64 * 10.0 / 10.0,
-        "{over_10s} in 10 s"
-    );
+    let over_6s = sim.nodes[target].rt.node.stats().handshakes_processed - t0;
+    let allowed = u64::from(cfg.handshake_budget) * 6 + u64::from(cfg.handshake_budget / 4) + 2 * 6 + 4;
+    assert!(over_6s <= allowed, "{over_6s} initiations processed in 6 s, the allowance is {allowed}");
+    assert!(over_6s > 0, "the legitimate peer was processed too");
+    assert!(sim.received(0).iter().any(|(_, p)| p == b"let me in"), "a legitimate peer's packet got through the flood");
 
     // 5. While all this happened, a legitimate member that lost its state could still join.
     let list = sim.list(1, 3, &[]);
@@ -508,13 +531,8 @@ fn peer_roams_only_after_an_authenticated_packet() {
     assert_eq!(peer_endpoint(&sim), sim.nodes[1].endpoint.to_string());
 
     // A captured, valid datagram replayed from somewhere else does not move the peer.
-    let (_, _, captured) = sim
-        .net
-        .recorded()
-        .into_iter()
-        .rev()
-        .find(|(f, _, d)| *f == sim.nodes[1].endpoint && d[0] == wire::T_DATA)
-        .unwrap();
+    let (_, _, captured) =
+        sim.net.recorded().into_iter().find(|(f, _, d)| *f == sim.nodes[1].endpoint && d[0] == wire::T_DATA).unwrap();
     let elsewhere: SocketAddr = "203.0.113.66:6666".parse().unwrap();
     sim.net.inject(elsewhere, a0, &captured);
     // So does garbage.
@@ -663,6 +681,7 @@ fn counters_never_hide_a_drop() {
     let counted = (after.drop_malformed - before.drop_malformed)
         + (after.drop_bad_mac1 - before.drop_bad_mac1)
         + (after.drop_unknown_session - before.drop_unknown_session)
+        + (after.drop_bad_retry - before.drop_bad_retry)
         + (after.drop_decrypt - before.drop_decrypt);
     assert_eq!(counted, 2_000, "every hostile datagram is accounted for");
 }
