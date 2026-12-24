@@ -255,6 +255,24 @@ pub fn serve_tcp(
     Ok((bound, h))
 }
 
+/// Binds a Unix socket that is never reachable by other users, not even briefly: it is created inside a
+/// fresh directory only this user can enter, made mode 0600, and only then moved to `path`.
+fn bind_private(path: &Path) -> Result<UnixListener, Error> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let staging = parent.join(format!(".pleiades-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::DirBuilder::new().mode(0o700).create(&staging).map_err(|e| Error::io(&staging, e))?;
+    let temp = staging.join("s");
+    let result = UnixListener::bind(&temp).map_err(|e| Error::io(&temp, e)).and_then(|l| {
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600)).map_err(|e| Error::io(&temp, e))?;
+        std::fs::rename(&temp, path).map_err(|e| Error::io(path, e))?;
+        Ok(l)
+    });
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
 /// Serves on a Unix socket (mode 0600) until `stop` is set. The `Host` header is not checked there.
 /// Only this listener accepts `POST /api/list`; a list is still verified against the network key before use.
 pub fn serve_unix(
@@ -263,7 +281,7 @@ pub fn serve_unix(
     stop: Arc<AtomicBool>,
     lists: Sender<ListRequest>,
 ) -> Result<JoinHandle<()>, Error> {
-    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    use std::os::unix::fs::FileTypeExt;
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if meta.file_type().is_socket() {
             if std::os::unix::net::UnixStream::connect(path).is_ok() {
@@ -274,8 +292,7 @@ pub fn serve_unix(
             return Err(Error::Config(format!("{} exists and is not a socket", path.display())));
         }
     }
-    let l = UnixListener::bind(path).map_err(|e| Error::io(path, e))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| Error::io(path, e))?;
+    let l = bind_private(path)?;
     l.set_nonblocking(true).map_err(|e| Error::io(path, e))?;
     let open = Arc::new(AtomicUsize::new(0));
     Ok(thread::spawn(move || {
@@ -435,6 +452,12 @@ mod tests {
         let (tx, rx) = mpsc::channel::<ListRequest>();
         let hu = serve_unix(&sock, Arc::clone(&st), Arc::clone(&stop), tx.clone()).unwrap();
         assert_eq!(fetch_state(&sock).unwrap(), "{\"ok\":true}");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777, 0o600);
+            let leftovers: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+            assert_eq!(leftovers, vec![std::ffi::OsString::from("c.sock")], "no staging directory is left behind");
+        }
         assert!(serve_unix(&sock, Arc::clone(&st), Arc::clone(&stop), tx).is_err(), "second server on the same socket");
         // A pushed list reaches the event loop and the verdict comes back.
         let loop_side = thread::spawn(move || {

@@ -45,6 +45,8 @@ macro_rules! peer_mut {
 }
 
 const MAX_PENDING_PINGS: usize = 8;
+const WARMUP_PROBES: u64 = 4;
+const WARMUP_GAP: Duration = Duration::from_secs(1);
 const MAX_REPORT_LINKS: usize = 40;
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 const ASSEMBLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -876,7 +878,13 @@ impl Node {
         let silent = peer.last_rx.is_none_or(|t| now.since(t) >= cfg.dead_after);
         let jitter = cfg.ping_interval.mul_f64(self.rng.random_range(0.0..0.25));
         if let Some(peer) = self.peers.get_mut(pid).and_then(Option::as_mut) {
-            peer.next_ping = now + cfg.ping_interval + jitter;
+            // The first few probes come quickly so the latency estimate settles within seconds of connecting.
+            let gap = if peer.pongs_received < WARMUP_PROBES {
+                cfg.ping_interval.min(WARMUP_GAP)
+            } else {
+                cfg.ping_interval + jitter
+            };
+            peer.next_ping = now + gap;
         }
         if silent && has_endpoint {
             self.start_handshake(now, pid, out);

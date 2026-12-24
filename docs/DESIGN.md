@@ -195,6 +195,11 @@ for exactly one thing, the handshake timestamp, and that value is forced to incr
 that goes backwards is clamped: time stands still until it catches up. `clock_jumps_do_not_break_sessions`
 moves time forward by an hour, steps the wall clock back by ten minutes, and forward and back by a year.
 
+**Latency.** Each probe carries an id and the answer returns it; the round trip is one sample. The value shown
+is the median of the last nine samples, so one slow answer does not move it. The first four probes after a
+peer connects for the first time are one second apart so the estimate settles quickly; after that they are
+5 s apart plus up to 25% jitter.
+
 ## 8. Testing
 
 * Unit tests in every module, with property tests (`proptest`) for the parsers, codecs, replay window and

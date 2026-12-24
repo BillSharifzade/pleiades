@@ -6,13 +6,13 @@
 #   SHOT=out.png scripts/demo.sh    wait for the mesh to settle, save a screenshot of the web view, and exit
 #   SHOT_WIDTH=420 SHOT=narrow.png scripts/demo.sh    the same at a phone width
 #
-# Needs cargo, python3, ip, tc, ping, unprivileged user namespaces. Touches nothing on the host network.
+# Set NO_BUILD=1 to use binaries you built already. Needs cargo, python3, ip, tc, ping, unprivileged user namespaces. Touches nothing on the host network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 
 if [ -z "${PLEIADES_DEMO_INNER:-}" ]; then
-  cargo build --release --locked --bin pleiades >&2
+  [ -n "${NO_BUILD:-}" ] || cargo build --release --locked --bin pleiades >&2
   exec env PLEIADES_DEMO_INNER=1 unshare -Urnm bash "$0" "$@"
 fi
 

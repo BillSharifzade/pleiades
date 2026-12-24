@@ -24,7 +24,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th { text-align: left; font-weight: 400; color: var(--dim); padding: 0 .75rem .5rem 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
 td { padding: .45rem .75rem .45rem 0; border-bottom: 1px solid rgba(255,255,255,.04); white-space: nowrap; }
-th.n, td.n { text-align: right; padding-right: 0; }
+th.n, td.n { text-align: right; padding-left: 1.5rem; padding-right: 0; }
+th.hide, td.hide { padding-left: 1.5rem; padding-right: 0; }
 tr.peer:hover td, tr.peer.hot td { background: rgba(159,211,255,.05); }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: .6rem; border: 1px solid var(--dim); vertical-align: 0; }
 .dot.on { background: var(--accent); border-color: var(--accent); }

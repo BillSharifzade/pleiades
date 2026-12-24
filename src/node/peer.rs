@@ -12,6 +12,8 @@ use crate::replay::ReplayWindow;
 use crate::snapshot::LinkInfo;
 use crate::time::Time;
 
+const RTT_SAMPLES: usize = 9;
+
 /// One set of transport keys with a peer.
 pub(crate) struct Session {
     pub(crate) keys: Keys,
@@ -94,7 +96,9 @@ pub(crate) struct Peer {
     pub(crate) pings: VecDeque<(u32, Time)>,
     pub(crate) pings_sent: u64,
     pub(crate) pongs_received: u64,
+    /// Median of the most recent round-trip samples, in microseconds.
     pub(crate) rtt_us: Option<f64>,
+    rtt_recent: VecDeque<f64>,
     pub(crate) rtt_last_us: Option<f64>,
     pub(crate) handshake_us: Option<f64>,
     pub(crate) list_version: u64,
@@ -137,6 +141,7 @@ impl Peer {
             pings_sent: 0,
             pongs_received: 0,
             rtt_us: None,
+            rtt_recent: VecDeque::new(),
             rtt_last_us: None,
             handshake_us: None,
             list_version: 0,
@@ -173,7 +178,13 @@ impl Peer {
     pub(crate) fn note_rtt(&mut self, rtt: Duration) {
         let us = rtt.as_secs_f64() * 1e6;
         self.rtt_last_us = Some(us);
-        self.rtt_us = Some(self.rtt_us.map_or(us, |old| old * 0.875 + us * 0.125));
+        if self.rtt_recent.len() == RTT_SAMPLES {
+            self.rtt_recent.pop_front();
+        }
+        self.rtt_recent.push_back(us);
+        let mut sorted: Vec<f64> = self.rtt_recent.iter().copied().collect();
+        sorted.sort_by(f64::total_cmp);
+        self.rtt_us = sorted.get(sorted.len() / 2).copied();
     }
 
     pub(crate) fn link_infos(&self, name_of: impl Fn(&PublicKeyPrefix) -> Option<String>) -> Vec<LinkInfo> {
