@@ -47,6 +47,8 @@ pub struct Stats {
     pub drop_wrong_destination: u64,
     /// Authenticated frames that were malformed.
     pub drop_bad_frame: u64,
+    /// Packets from the private interface that are not IPv4 (IPv6 is not carried).
+    pub drop_not_ipv4: u64,
     /// Outgoing packets with a source other than our address.
     pub drop_bad_local_source: u64,
     /// Outgoing packets for an address that is not a member.

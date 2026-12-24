@@ -61,9 +61,9 @@ for i in $(seq 1 $N); do
 done
 
 # Steady background traffic between a few pairs, so the particles and rates are real.
-for pair in "1 3" "2 5" "4 6" "5 1" "6 2"; do
+for pair in "1 2" "3 1" "1 4" "5 1" "1 6" "2 5" "4 6" "3 6"; do
   set -- $pair
-  in_ns "$1" ping -i 0.2 -s 900 -q "10.77.0.$2" >/dev/null 2>&1 &
+  in_ns "$1" ping -i 0.2 -s 1300 -q "10.77.0.$2" >/dev/null 2>&1 &
   PIDS+=("$!")
 done
 
@@ -72,7 +72,7 @@ for _ in $(seq 1 120); do
   [ "$("$BIN" status --control "$WORK/c1.sock" 2>/dev/null | grep -c ' connected ')" -eq $((N - 1)) ] && break
   sleep 0.5
 done
-sleep 12
+sleep 25
 
 if [ -n "${SHOT:-}" ]; then
   W=${SHOT_WIDTH:-1280}

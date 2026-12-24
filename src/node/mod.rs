@@ -629,7 +629,11 @@ impl Node {
             return;
         }
         let Some(h) = frame::ipv4(pkt) else {
-            self.stats.drop_bad_frame += 1;
+            if pkt.first().is_some_and(|b| b >> 4 != 4) {
+                self.stats.drop_not_ipv4 += 1;
+            } else {
+                self.stats.drop_bad_frame += 1;
+            }
             return;
         };
         if h.src != self.me.addr {

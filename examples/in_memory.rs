@@ -135,7 +135,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             let snap = runtimes[0].node.snapshot(clock.read());
             for p in snap.peers {
-                println!("alice sees {} as {:?}, handshake {:.3} ms", p.name, p.state, p.handshake_ms.unwrap_or(0.0));
+                println!(
+                    "alice sees {} as {:?}; the handshake took {:.0} ms of simulated time",
+                    p.name,
+                    p.state,
+                    p.handshake_ms.unwrap_or(0.0)
+                );
             }
             return Ok(());
         }

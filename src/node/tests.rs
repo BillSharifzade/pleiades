@@ -301,6 +301,20 @@ fn malformed_inner_packets_are_refused() {
     assert_eq!(sim.nodes[1].rt.node.stats().drop_bad_frame, 4);
 }
 
+#[test]
+fn ipv6_from_the_interface_is_counted_not_carried() {
+    let mut sim = mesh(2, 6);
+    sim.run_for(3 * S);
+    // The kernel emits neighbour and multicast discovery on every new interface.
+    let mut nd = vec![0u8; 48];
+    nd[0] = 0x60;
+    sim.nodes[0].dev.write(nd);
+    sim.run_for(S);
+    let st = sim.nodes[0].rt.node.stats();
+    assert_eq!((st.drop_not_ipv4, st.drop_bad_frame), (1, 0));
+    assert!(sim.received(1).is_empty());
+}
+
 /// Like [`raw_send`] but for payloads that are not even valid IP, so it goes through `seal_to_peer` directly.
 fn raw_send_unchecked(sim: &mut Sim, from: usize, to: usize, pkt: &[u8]) {
     let now = sim.clock.now();
