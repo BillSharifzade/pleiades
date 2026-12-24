@@ -28,6 +28,14 @@ const PATTERN: &str = "Noise_IK_25519_ChaChaPoly_BLAKE2s";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoiseError;
 
+impl std::fmt::Display for NoiseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("noise handshake failed")
+    }
+}
+
+impl std::error::Error for NoiseError {}
+
 impl From<snow::Error> for NoiseError {
     fn from(_: snow::Error) -> Self {
         NoiseError

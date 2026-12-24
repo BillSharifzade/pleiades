@@ -1,0 +1,78 @@
+//! Measures the protocol core with no system calls: handshakes per second and
+//! packets per second through encryption, framing and replay checks.
+//!
+//! Prints `key=value` lines. `scripts/bench.sh` runs it in release mode.
+
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "example and test code: a failure should stop with a clear panic"
+)]
+
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+use pleiades::config::Config;
+use pleiades::keys::SecretKey;
+use pleiades::node::{Output, build_ipv4_udp};
+use pleiades::noise::{self, Identity};
+use pleiades::sim::Sim;
+use pleiades::time::Clock;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let sim = Sim::new(2, Config::default(), 1);
+    let network = sim.network;
+    let a = Identity::new(SecretKey::from_bytes([1; 32]), &network)?;
+    let b = Identity::new(SecretKey::from_bytes([2; 32]), &network)?;
+
+    // One full Noise IK handshake: both sides, all four Diffie-Hellman operations each way included.
+    let rounds = 2_000u64;
+    let t = Instant::now();
+    for i in 0..rounds {
+        let (init, m1) = noise::initiate(&a, b.public(), [i as u8; 32], i)?;
+        let (m2, keys_b) = noise::accept(&b, [7; 32], &m1)?.respond()?;
+        let keys_a = init.finish(&m2)?;
+        black_box((keys_a, keys_b));
+    }
+    let per = t.elapsed().as_secs_f64() / rounds as f64;
+    println!("handshake_cpu_us={:.1}", per * 1e6);
+    println!("handshakes_per_s_per_core={:.0}", 1.0 / per);
+
+    // Packets: encrypt on one node, decrypt and deliver on the other, 1400-byte inner packets.
+    let mut sim = Sim::new(2, Config::default(), 1);
+    sim.send(0, 1, b"warm up");
+    sim.run_for(Duration::from_secs(3));
+    let now = sim.clock.read();
+    let (addr0, addr1) = (Sim::addr_of(0), Sim::addr_of(1));
+    let ep0 = sim.nodes[0].endpoint;
+    let (left, right) = sim.nodes.split_at_mut(1);
+    let (n0, n1) = (&mut left[0].rt.node, &mut right[0].rt.node);
+    let pkt = build_ipv4_udp(addr0, addr1, 1, 2, &[0x5a; 1372]);
+    let (mut out0, mut out1) = (Output::new(), Output::new());
+    let count = 400_000u64;
+    let mut delivered = 0u64;
+    let (mut enc, mut dec) = (Duration::ZERO, Duration::ZERO);
+    for _ in 0..count {
+        out0.clear();
+        let t = Instant::now();
+        n0.handle_packet(now, black_box(&pkt), &mut out0);
+        enc += t.elapsed();
+        for (_, d) in out0.datagrams() {
+            out1.clear();
+            let t = Instant::now();
+            n1.handle_datagram(now, ep0, d, &mut out1);
+            dec += t.elapsed();
+            delivered += out1.packets().count() as u64;
+        }
+    }
+    assert_eq!(delivered, count, "every packet must be delivered");
+    let bits = (pkt.len() as u64 * count * 8) as f64;
+    println!("packet_bytes={}", pkt.len());
+    println!("encrypt_ns_per_packet={:.0}", enc.as_nanos() as f64 / count as f64);
+    println!("decrypt_ns_per_packet={:.0}", dec.as_nanos() as f64 / count as f64);
+    println!("encrypt_gbit_s={:.2}", bits / enc.as_secs_f64() / 1e9);
+    println!("decrypt_gbit_s={:.2}", bits / dec.as_secs_f64() / 1e9);
+    Ok(())
+}

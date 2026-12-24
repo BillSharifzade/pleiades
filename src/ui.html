@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pleiades</title>
+<style nonce="{{NONCE}}">
+:root {
+  --bg: #0b0c0e; --fg: #c9ced4; --dim: #6c737b; --faint: #2a2e33; --rule: rgba(255,255,255,.09);
+  --accent: #9fd3ff;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 var(--mono); }
+body { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 2rem; padding: 1.5rem 2rem 1rem; border-bottom: 1px solid var(--rule); }
+h1 { margin: 0; font: inherit; font-size: 15px; letter-spacing: .08em; color: var(--accent); font-weight: 500; }
+header .meta { color: var(--dim); }
+header .meta b { color: var(--fg); font-weight: 400; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 34rem); min-height: 0; }
+.sky { position: relative; min-height: 420px; border-right: 1px solid var(--rule); }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.panel { padding: 1.25rem 2rem 2rem; overflow: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 400; color: var(--dim); padding: 0 .75rem .5rem 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+td { padding: .45rem .75rem .45rem 0; border-bottom: 1px solid rgba(255,255,255,.04); white-space: nowrap; }
+th.n, td.n { text-align: right; padding-right: 0; }
+tr.peer:hover td, tr.peer.hot td { background: rgba(159,211,255,.05); }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: .6rem; border: 1px solid var(--dim); vertical-align: 0; }
+.dot.on { background: var(--accent); border-color: var(--accent); }
+.dot.mid { border-color: var(--fg); }
+.dim { color: var(--dim); }
+svg.spark { vertical-align: -2px; margin-left: .5rem; }
+svg.spark polyline { fill: none; stroke: var(--accent); stroke-width: 1; opacity: .8; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1.5rem; margin: 2rem 0 0; color: var(--dim); }
+dl dd { margin: 0; color: var(--fg); text-align: right; font-variant-numeric: tabular-nums; }
+h2 { margin: 2rem 0 .75rem; font: inherit; color: var(--dim); font-weight: 400; letter-spacing: .08em; border-bottom: 1px solid var(--rule); padding-bottom: .4rem; }
+footer { padding: .75rem 2rem 1.25rem; color: var(--dim); border-top: 1px solid var(--rule); font-size: 12px; }
+#banner { display: none; padding: .5rem 2rem; border-bottom: 1px solid var(--rule); color: var(--fg); }
+#banner.show { display: block; }
+#tip { position: fixed; display: none; pointer-events: none; padding: .5rem .75rem; background: #101215; border: 1px solid var(--rule); color: var(--fg); font-size: 12px; white-space: pre; z-index: 5; }
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; }
+  .sky { min-height: 360px; height: 60vw; border-right: 0; border-bottom: 1px solid var(--rule); }
+  header, .panel, footer, #banner { padding-left: 1rem; padding-right: 1rem; }
+  td.hide, th.hide { display: none; }
+}
+@media (max-width: 480px) { .sky { height: 90vw; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>pleiades</h1>
+  <span class="meta" id="m1"></span>
+  <span class="meta" id="m2"></span>
+</header>
+<div id="banner" role="status">no answer from the node</div>
+<main>
+  <section class="sky" aria-hidden="true"><canvas id="sky"></canvas></section>
+  <section class="panel">
+    <table aria-label="members">
+      <thead><tr><th>member</th><th class="n">rtt</th><th class="n">sent</th><th class="n">received</th><th class="hide">address</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <h2>this node</h2>
+    <dl id="stats"></dl>
+  </section>
+</main>
+<footer>read-only view of one node. Edges between other members are what those members report about themselves. Distance from the centre is round-trip time on a log scale.</footer>
+<div id="tip"></div>
+<script nonce="{{NONCE}}">
+"use strict";
+const $ = (s) => document.querySelector(s);
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let S = null, rates = {}, hist = {}, lastT = 0, lastBytes = {}, pos = {}, hot = null, mouse = null;
+
+const fmtB = (n) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0, v = n; while (v >= 1000 && i < 4) { v /= 1000; i++; } return i ? v.toFixed(1) + " " + u[i] : n + " B"; };
+const fmtR = (n) => fmtB(n) + "/s";
+const fmtD = (ms) => { const s = Math.floor(ms / 1000); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m" + String(s % 60).padStart(2, "0") + "s" : Math.floor(s / 3600) + "h" + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + "m"; };
+const fmtMs = (r) => r == null ? "-" : r < 10 ? r.toFixed(2) + " ms" : r.toFixed(1) + " ms";
+const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; };
+
+async function poll() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    S = await r.json();
+    $("#banner").classList.remove("show");
+    ingest();
+    render();
+  } catch (e) {
+    $("#banner").classList.add("show");
+  }
+  setTimeout(poll, 500);
+}
+
+function ingest() {
+  const now = performance.now(), dt = lastT ? (now - lastT) / 1000 : 0;
+  for (const p of S.peers) {
+    const b = lastBytes[p.name];
+    if (b && dt > 0.05) {
+      const k = 0.5; // smoothing
+      const tx = Math.max(0, (p.tx_bytes - b.tx) / dt), rx = Math.max(0, (p.rx_bytes - b.rx) / dt);
+      const old = rates[p.name] || { tx: 0, rx: 0 };
+      rates[p.name] = { tx: old.tx + (tx - old.tx) * k, rx: old.rx + (rx - old.rx) * k };
+    }
+    lastBytes[p.name] = { tx: p.tx_bytes, rx: p.rx_bytes };
+    const h = hist[p.name] || (hist[p.name] = []);
+    h.push(p.state === "connected" ? p.rtt_last_ms : null);
+    if (h.length > 60) h.shift();
+  }
+  lastT = now;
+  layout();
+}
+
+function layout() {
+  const keys = S.peers.map((p) => p.name).join("|");
+  if (layout.keys === keys) return;
+  layout.keys = keys;
+  const items = S.peers.map((p) => ({ name: p.name, a: parseInt(p.key.slice(0, 8), 16) / 4294967296 * Math.PI * 2 }));
+  items.sort((x, y) => x.a - y.a);
+  const gap = Math.min(0.42, Math.PI * 2 / Math.max(items.length, 1) * 0.8);
+  for (let it = 0; it < 60; it++) {
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i], b = items[(i + 1) % items.length];
+      let d = b.a - a.a; if (i === items.length - 1) d += Math.PI * 2;
+      if (items.length > 1 && d < gap) { const push = (gap - d) / 2; a.a -= push; b.a += push; }
+    }
+  }
+  pos = {}; for (const it of items) pos[it.name] = { a: it.a, r: null };
+}
+
+const targetR = (p) => {
+  if (p.state !== "connected" || p.rtt_ms == null) return 0.97;
+  const lo = Math.log10(0.05), hi = Math.log10(500);
+  const t = (Math.log10(Math.min(500, Math.max(0.05, p.rtt_ms))) - lo) / (hi - lo);
+  return 0.16 + 0.78 * t;
+};
+
+function render() {
+  const n = S.node;
+  $("#m1").replaceChildren(...[["network ", n.network], ["  member ", n.name + " " + n.addr]].flatMap(([a, b]) => [document.createTextNode(a), Object.assign(el("b"), { textContent: b })]));
+  $("#m2").textContent = "list v" + n.list_version + " · up " + fmtD(n.uptime_ms) + (n.evicted ? " · removed from the network" : "");
+  document.title = "pleiades · " + n.name;
+  const rows = $("#rows"); rows.replaceChildren();
+  for (const p of S.peers) {
+    const tr = el("tr", "peer" + (hot === p.name ? " hot" : ""));
+    tr.dataset.name = p.name;
+    const c = el("td");
+    c.append(el("span", "dot " + (p.state === "connected" ? "on" : p.state === "handshaking" ? "mid" : "")), document.createTextNode(p.name));
+    if (p.state !== "connected") c.append(el("span", "dim", "  " + p.state));
+    const sp = spark(hist[p.name]); if (sp) c.append(sp);
+    const r = rates[p.name] || { tx: 0, rx: 0 };
+    tr.append(c, el("td", "n", fmtMs(p.rtt_ms)), el("td", "n", fmtR(r.tx)), el("td", "n", fmtR(r.rx)), el("td", "hide dim", p.addr));
+    tr.addEventListener("mouseenter", () => { hot = p.name; });
+    tr.addEventListener("mouseleave", () => { hot = null; });
+    rows.append(tr);
+  }
+  const st = S.stats, up = S.peers.filter((p) => p.state === "connected").length;
+  const refused = st.drop_malformed + st.drop_bad_mac1 + st.drop_rate_limited + st.drop_handshake_failed + st.drop_unknown_member + st.drop_replayed_handshake + st.drop_unknown_session + st.drop_expired_session + st.drop_replay + st.drop_decrypt + st.drop_spoofed_source + st.drop_wrong_destination + st.drop_bad_frame;
+  const dl = $("#stats"); dl.replaceChildren();
+  for (const [k, v] of [["connected", up + " of " + S.peers.length], ["packets sent", st.tx_packets], ["packets received", st.rx_packets], ["handshakes", st.handshakes_started + st.handshakes_accepted], ["refused datagrams", refused], ["spoofed sources refused", st.drop_spoofed_source], ["sessions wiped", st.sessions_wiped], ["subnet", n.subnet]]) {
+    dl.append(el("dt", null, k), el("dd", null, String(v)));
+  }
+}
+
+function spark(h) {
+  if (!h || h.filter((x) => x != null).length < 3) return null;
+  const vals = h.filter((x) => x != null), max = Math.max(...vals) * 1.1 || 1, W = 56, H = 14;
+  const pts = []; h.forEach((v, i) => { if (v != null) pts.push((i / 59 * W).toFixed(1) + "," + (H - 1 - v / max * (H - 2)).toFixed(1)); });
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "spark"); svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+  const pl = document.createElementNS(ns, "polyline"); pl.setAttribute("points", pts.join(" ")); svg.append(pl);
+  return svg;
+}
+
+// ---- the sky ----
+const cv = $("#sky"), ctx = cv.getContext("2d");
+let W = 0, H = 0, dpr = 1;
+const stars = Array.from({ length: 160 }, (_, i) => { const r = (n) => { const x = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return x - Math.floor(x); }; return { x: r(1), y: r(2), a: 0.08 + r(3) * 0.22, s: r(4) < 0.1 ? 1.2 : 0.7 }; });
+function resize() { const b = cv.getBoundingClientRect(); dpr = window.devicePixelRatio || 1; W = b.width; H = b.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+new ResizeObserver(resize).observe(cv); resize();
+
+function xy(name, R, cx, cy) {
+  const q = pos[name]; if (!q) return null;
+  return [cx + Math.cos(q.a - Math.PI / 2) * q.r * R, cy + Math.sin(q.a - Math.PI / 2) * q.r * R];
+}
+
+function frame(t) {
+  requestAnimationFrame(frame);
+  ctx.clearRect(0, 0, W, H);
+  for (const s of stars) { ctx.fillStyle = "rgba(201,206,212," + s.a + ")"; ctx.fillRect(s.x * W, s.y * H, s.s, s.s); }
+  if (!S) return;
+  const cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 38;
+  // latency rings
+  ctx.lineWidth = 1; ctx.font = "11px " + getComputedStyle(document.body).fontFamily; ctx.textBaseline = "middle";
+  for (const ms of [0.1, 1, 10, 100]) {
+    const r = (0.16 + 0.78 * (Math.log10(ms) - Math.log10(0.05)) / (Math.log10(500) - Math.log10(0.05))) * R;
+    ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "rgba(108,115,123,.9)"; ctx.fillText(ms + " ms", cx + 6, cy - r - 7);
+  }
+  // positions ease towards their targets
+  for (const p of S.peers) { const q = pos[p.name]; if (!q) continue; const tr = targetR(p); q.r = q.r == null ? tr : q.r + (tr - q.r) * 0.08; }
+  // links other members report
+  const byName = Object.fromEntries(S.peers.map((p) => [p.name, p]));
+  ctx.lineWidth = 1;
+  for (const p of S.peers) for (const l of p.links) {
+    if (l.to === S.node.name || !byName[l.to] || p.name > l.to) continue;
+    const a = xy(p.name, R, cx, cy), b = xy(l.to, R, cx, cy); if (!a || !b) continue;
+    const load = Math.min(1, Math.log10(1 + l.tx_bps + l.rx_bps) / 6);
+    ctx.strokeStyle = "rgba(159,211,255," + (0.07 + load * 0.4) + ")"; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  // our links, with traffic as moving dots
+  for (const p of S.peers) {
+    const b = xy(p.name, R, cx, cy); if (!b) continue;
+    const up = p.state === "connected";
+    ctx.strokeStyle = up ? "rgba(159,211,255,.38)" : "rgba(108,115,123,.25)";
+    ctx.setLineDash(up ? [] : [2, 5]); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(b[0], b[1]); ctx.stroke(); ctx.setLineDash([]);
+    const r = rates[p.name]; if (!up || !r || reduce) continue;
+    for (const [rate, dir, col] of [[r.tx, 1, "159,211,255"], [r.rx, -1, "201,206,212"]]) {
+      const n = Math.min(9, Math.round(Math.log2(1 + rate / 500)));
+      for (let k = 0; k < n; k++) {
+        let f = ((t / 1800 + k / n) % 1); if (dir < 0) f = 1 - f;
+        ctx.fillStyle = "rgba(" + col + ",.9)"; ctx.beginPath(); ctx.arc(cx + (b[0] - cx) * f, cy + (b[1] - cy) * f, 1.6, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+  // stars
+  star(cx, cy, 4.5, true, S.node.name, "", "#9fd3ff", false);
+  mouseHit = null;
+  for (const p of S.peers) {
+    const b = xy(p.name, R, cx, cy); if (!b) continue;
+    const up = p.state === "connected";
+    const isHot = hot === p.name || (mouse && Math.hypot(mouse[0] - b[0], mouse[1] - b[1]) < 14);
+    if (isHot) mouseHit = p;
+    star(b[0], b[1], up ? 3.2 : 2.6, up, p.name, up ? fmtMs(p.rtt_ms) : p.state, up ? "#e6eaee" : "#6c737b", isHot, b[0] < cx);
+  }
+  const tip = $("#tip");
+  if (mouseHit && mouse) {
+    const p = mouseHit, r = rates[p.name] || { tx: 0, rx: 0 };
+    tip.textContent = [p.name + "  " + p.addr, "state      " + p.state, "endpoint   " + (p.endpoint || "-"), "rtt        " + fmtMs(p.rtt_ms) + (p.pings_sent ? "  (" + p.pongs_received + "/" + p.pings_sent + " probes)" : ""), "sent       " + fmtB(p.tx_bytes) + "  " + fmtR(r.tx), "received   " + fmtB(p.rx_bytes) + "  " + fmtR(r.rx), "session    " + (p.session_age_ms != null ? fmtD(p.session_age_ms) : "-"), "handshake  " + (p.handshake_ms != null ? fmtMs(p.handshake_ms) : "-"), "key        " + p.key.slice(0, 16)].join("\n");
+    const bb = cv.getBoundingClientRect();
+    tip.style.display = "block"; tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, bb.left + mouse[0] + 14) + "px"; tip.style.top = Math.min(innerHeight - tip.offsetHeight - 8, bb.top + mouse[1] + 14) + "px";
+    hot = p.name;
+  } else { tip.style.display = "none"; }
+}
+let mouseHit = null;
+function star(x, y, r, solid, name, sub, col, isHot, left) {
+  ctx.strokeStyle = isHot ? "rgba(159,211,255,.9)" : "rgba(255,255,255,.28)"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(x, y, r + 4, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = solid ? col : "#0b0c0e"; ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,.18)"; ctx.beginPath(); ctx.moveTo(x - r - 9, y); ctx.lineTo(x - r - 6, y); ctx.moveTo(x + r + 6, y); ctx.lineTo(x + r + 9, y); ctx.moveTo(x, y - r - 9); ctx.lineTo(x, y - r - 6); ctx.moveTo(x, y + r + 6); ctx.lineTo(x, y + r + 9); ctx.stroke();
+  ctx.textAlign = left ? "right" : "left"; const tx = x + (left ? -(r + 14) : r + 14);
+  ctx.fillStyle = solid ? "#c9ced4" : "#6c737b"; ctx.fillText(name, tx, y - (sub ? 6 : 0));
+  if (sub) { ctx.fillStyle = "#6c737b"; ctx.fillText(sub, tx, y + 8); }
+  ctx.textAlign = "left";
+}
+cv.addEventListener("mousemove", (e) => { const b = cv.getBoundingClientRect(); mouse = [e.clientX - b.left, e.clientY - b.top]; });
+cv.addEventListener("mouseleave", () => { mouse = null; hot = null; });
+requestAnimationFrame(frame);
+poll();
+</script>
+</body>
+</html>

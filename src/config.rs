@@ -92,7 +92,7 @@ impl Config {
         if self.send_margin >= self.reject_after {
             return bad("send_margin must be shorter than reject_after");
         }
-        if self.rekey_after + self.rekey_responder_extra >= self.reject_after - self.send_margin {
+        if self.rekey_after + self.rekey_responder_extra >= self.reject_after.saturating_sub(self.send_margin) {
             return bad("rekey_after + rekey_responder_extra must be shorter than reject_after - send_margin");
         }
         if self.rekey_after_messages >= self.reject_after_messages {

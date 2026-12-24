@@ -406,6 +406,15 @@ impl Sim {
         sim
     }
 
+    /// A simulation with no nodes yet; add them with [`Sim::spawn`].
+    pub fn empty(cfg: Config, seed: u64) -> Sim {
+        let clock = FakeClock::new(SIM_EPOCH_MS);
+        let net = SimNet::new(clock.clone(), seed ^ 0x5eed);
+        let signer = sim_signer(seed);
+        let network = signer.verifying_key();
+        Sim { clock, net, nodes: Vec::new(), signer, network, cfg, seed }
+    }
+
     /// The deterministic key of member `i`.
     pub fn secret(&self, i: usize) -> SecretKey {
         SecretKey::from_bytes(hash32(&[b"sim node", &self.seed.to_be_bytes(), &(i as u64).to_be_bytes()]))
@@ -447,16 +456,16 @@ impl Sim {
         }
     }
 
-    fn spawn(&mut self, i: usize, list: &SignedList) {
+    /// Adds member `i` holding `list`. Members must be added in order.
+    pub fn spawn(&mut self, i: usize, list: &SignedList) {
         let dev = MemDevice::new();
         let endpoint = Self::endpoint_of(i);
         let transport = self.net.attach(endpoint);
         let seed = hash32(&[b"sim rng", &self.seed.to_be_bytes(), &(i as u64).to_be_bytes()]);
-        let node =
-            match Node::new(self.cfg.clone(), self.secret(i), self.network, list.clone(), self.clock.read(), seed) {
-                Ok(n) => n,
-                Err(e) => panic!("simulation built an invalid node: {e}"),
-            };
+        let node = match Node::new(self.cfg.clone(), self.secret(i), self.network, list, self.clock.read(), seed) {
+            Ok(n) => n,
+            Err(e) => panic!("simulation built an invalid node: {e}"),
+        };
         let key = *node.public();
         self.nodes.push(SimNode {
             rt: Runtime::new(node, dev.clone(), transport, self.clock.clone()),
@@ -479,11 +488,10 @@ impl Sim {
             &(i as u64).to_be_bytes(),
             &self.clock.now().as_micros().to_be_bytes(),
         ]);
-        let node =
-            match Node::new(self.cfg.clone(), self.secret(i), self.network, list.clone(), self.clock.read(), seed) {
-                Ok(n) => n,
-                Err(e) => panic!("simulation built an invalid node: {e}"),
-            };
+        let node = match Node::new(self.cfg.clone(), self.secret(i), self.network, list, self.clock.read(), seed) {
+            Ok(n) => n,
+            Err(e) => panic!("simulation built an invalid node: {e}"),
+        };
         if let Some(slot) = self.nodes.get_mut(i) {
             slot.rt = Runtime::new(node, dev.clone(), transport, self.clock.clone());
             slot.dev = dev;

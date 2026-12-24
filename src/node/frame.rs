@@ -41,10 +41,7 @@ fn be64(b: &[u8], at: usize) -> Option<u64> {
 
 /// Parses a decrypted payload. `None` means malformed.
 pub(crate) fn parse(plain: &[u8]) -> Option<Frame<'_>> {
-    let (&kind, body) = match plain.split_first() {
-        None => return Some(Frame::Keepalive),
-        Some(x) => x,
-    };
+    let Some((&kind, body)) = plain.split_first() else { return Some(Frame::Keepalive) };
     match kind {
         K_IP => {
             let h = ipv4(body)?;
@@ -120,8 +117,8 @@ pub fn build_ipv4_udp(src: Ipv4Addr, dst: Ipv4Addr, sport: u16, dport: u16, payl
     p.extend_from_slice(&src.octets());
     p.extend_from_slice(&dst.octets());
     let mut sum: u32 = 0;
-    for pair in p.chunks_exact(2) {
-        sum += u32::from(u16::from_be_bytes([pair.first().copied().unwrap_or(0), pair.get(1).copied().unwrap_or(0)]));
+    for pair in p.as_chunks::<2>().0 {
+        sum += u32::from(u16::from_be_bytes(*pair));
     }
     while sum > 0xffff {
         sum = (sum & 0xffff) + (sum >> 16);

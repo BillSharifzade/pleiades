@@ -9,17 +9,34 @@
 //! the daemon plugs in a TUN interface and a UDP socket, and [`sim`] plugs in an
 //! in-memory network with a fake clock.
 #![forbid(unsafe_code)]
-#![cfg_attr(test, allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        clippy::assert_is_empty,
+        clippy::needless_range_loop
+    )
+)]
 
+pub mod cli;
 pub mod config;
+pub mod daemon;
 pub mod error;
 pub mod io;
 pub mod keys;
+pub mod log;
 pub mod membership;
 pub mod node;
 pub mod noise;
+pub mod render;
 pub mod replay;
 pub mod sim;
 pub mod snapshot;
 pub mod time;
+pub mod web;
 pub mod wire;

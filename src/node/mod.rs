@@ -177,7 +177,7 @@ impl Node {
         cfg: Config,
         secret: SecretKey,
         network: NetworkKey,
-        list: SignedList,
+        list: &SignedList,
         now: Now,
         seed: [u8; 32],
     ) -> Result<Self, Error> {
@@ -306,17 +306,14 @@ impl Node {
         let eager = member.endpoint.is_some() && (self.me.endpoint.is_none() || self.id.public() < &member.key);
         let (key, addr) = (member.key, member.addr);
         let peer = Peer::new(member, eager, now);
-        let pid = match self.free.pop() {
-            Some(i) => {
-                if let Some(slot) = self.peers.get_mut(i) {
-                    *slot = Some(peer);
-                }
-                i
+        let pid = if let Some(i) = self.free.pop() {
+            if let Some(slot) = self.peers.get_mut(i) {
+                *slot = Some(peer);
             }
-            None => {
-                self.peers.push(Some(peer));
-                self.peers.len() - 1
-            }
+            i
+        } else {
+            self.peers.push(Some(peer));
+            self.peers.len() - 1
         };
         self.by_key.insert(key, pid);
         self.by_addr.insert(addr, pid);
@@ -574,7 +571,7 @@ impl Node {
                 self.note_peer_version(now, pid, version, out);
             }
             Frame::List { version, total, index, data } => {
-                self.on_list_chunk(now, pid, version, total, index, data, out)
+                self.on_list_chunk(now, pid, version, total, index, data, out);
             }
             Frame::Report(body) => self.on_report(pid, body),
         }
@@ -1061,6 +1058,12 @@ impl Node {
 
     // ---------------------------------------------------------------- reports
 
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "rates and round-trip times are non-negative and far below 2^32 when they reach the wire"
+    )]
     fn send_reports(&mut self, now: Time, out: &mut Output) {
         for p in self.peers.iter_mut().flatten() {
             let (t0, tx0, rx0) = p.report_mark;

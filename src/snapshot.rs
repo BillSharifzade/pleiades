@@ -1,9 +1,9 @@
 //! Counters and the read-only view of a node that the status commands and the web page use.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Everything a node counts. Dropped packets are counted by reason; none is silent.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stats {
     /// Inner packets sent to peers.
     pub tx_packets: u64,
@@ -64,7 +64,7 @@ pub struct Stats {
 }
 
 /// Where a peer stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PeerState {
     /// A session works and the peer answered recently.
@@ -78,7 +78,7 @@ pub enum PeerState {
 }
 
 /// One member as this node sees it.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PeerInfo {
     /// Member name.
     pub name: String,
@@ -121,7 +121,7 @@ pub struct PeerInfo {
 }
 
 /// A link another member reported.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LinkInfo {
     /// The far end of the link, by member name.
     pub to: String,
@@ -134,7 +134,7 @@ pub struct LinkInfo {
 }
 
 /// The node itself.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NodeInfo {
     /// Our member name.
     pub name: String,
@@ -155,7 +155,7 @@ pub struct NodeInfo {
 }
 
 /// A consistent copy of a node's state.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     /// This node.
     pub node: NodeInfo,

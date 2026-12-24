@@ -243,10 +243,8 @@ pub fn decode_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
         return None;
     }
     let mut out = [0u8; N];
-    for (o, pair) in out.iter_mut().zip(b.chunks_exact(2)) {
-        let hi = nibble(*pair.first()?)?;
-        let lo = nibble(*pair.get(1)?)?;
-        *o = hi << 4 | lo;
+    for (o, [hi, lo]) in out.iter_mut().zip(b.as_chunks::<2>().0) {
+        *o = nibble(*hi)? << 4 | nibble(*lo)?;
     }
     Some(out)
 }
@@ -330,6 +328,7 @@ mod tests {
 
     #[test]
     fn key_files_are_private_and_round_trip() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("pleiades-keys-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("node.key");
@@ -337,7 +336,6 @@ mod tests {
         k.save(&p).unwrap();
         assert!(k.save(&p).is_err(), "must not overwrite");
         assert_eq!(SecretKey::load(&p).unwrap().as_bytes(), k.as_bytes());
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(matches!(SecretKey::load(&p), Err(Error::KeyPermissions(_))));
         std::fs::remove_dir_all(&dir).unwrap();
