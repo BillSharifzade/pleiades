@@ -25,7 +25,6 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th { text-align: left; font-weight: 400; color: var(--dim); padding: 0 .75rem .5rem 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
 td { padding: .45rem .75rem .45rem 0; border-bottom: 1px solid rgba(255,255,255,.04); white-space: nowrap; }
 th.n, td.n { text-align: right; padding-left: 1.5rem; padding-right: 0; }
-th.hide, td.hide { padding-left: 1.5rem; padding-right: 0; }
 tr.peer:hover td, tr.peer.hot td { background: rgba(159,211,255,.05); }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: .6rem; border: 1px solid var(--dim); vertical-align: 0; }
 .dot.on { background: var(--accent); border-color: var(--accent); }
@@ -44,7 +43,6 @@ footer { padding: .75rem 2rem 1.25rem; color: var(--dim); border-top: 1px solid 
   main { grid-template-columns: 1fr; }
   .sky { min-height: 360px; height: 60vw; border-right: 0; border-bottom: 1px solid var(--rule); }
   header, .panel, footer, #banner { padding-left: 1rem; padding-right: 1rem; }
-  td.hide, th.hide { display: none; }
 }
 @media (max-width: 480px) { .sky { height: 90vw; } }
 </style>
@@ -60,7 +58,7 @@ footer { padding: .75rem 2rem 1.25rem; color: var(--dim); border-top: 1px solid 
   <section class="sky" aria-hidden="true"><canvas id="sky"></canvas></section>
   <section class="panel">
     <table aria-label="members">
-      <thead><tr><th>member</th><th class="n">rtt</th><th class="n">sent</th><th class="n">received</th><th class="hide">address</th></tr></thead>
+      <thead><tr><th>member</th><th class="n">rtt</th><th class="n">sent</th><th class="n">received</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <h2>this node</h2>
@@ -75,7 +73,7 @@ const $ = (s) => document.querySelector(s);
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let S = null, rates = {}, hist = {}, lastT = 0, lastBytes = {}, pos = {}, hot = null, mouse = null;
 
-const fmtB = (n) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0, v = n; while (v >= 1000 && i < 4) { v /= 1000; i++; } return i ? v.toFixed(1) + " " + u[i] : n + " B"; };
+const fmtB = (n) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0, v = n; while (v >= 1000 && i < 4) { v /= 1000; i++; } return i ? v.toFixed(1) + " " + u[i] : Math.round(n) + " B"; };
 const fmtR = (n) => fmtB(n) + "/s";
 const fmtD = (ms) => { const s = Math.floor(ms / 1000); return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m" + String(s % 60).padStart(2, "0") + "s" : Math.floor(s / 3600) + "h" + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + "m"; };
 const fmtMs = (r) => r == null ? "-" : r < 10 ? r.toFixed(2) + " ms" : r.toFixed(1) + " ms";
@@ -152,7 +150,7 @@ function render() {
     if (p.state !== "connected") c.append(el("span", "dim", "  " + p.state));
     const sp = spark(hist[p.name]); if (sp) c.append(sp);
     const r = rates[p.name] || { tx: 0, rx: 0 };
-    tr.append(c, el("td", "n", fmtMs(p.rtt_ms)), el("td", "n", fmtR(r.tx)), el("td", "n", fmtR(r.rx)), el("td", "hide dim", p.addr));
+    tr.append(c, el("td", "n", fmtMs(p.rtt_ms)), el("td", "n", fmtR(r.tx)), el("td", "n", fmtR(r.rx)));
     tr.addEventListener("mouseenter", () => { hot = p.name; });
     tr.addEventListener("mouseleave", () => { hot = null; });
     rows.append(tr);
@@ -198,7 +196,7 @@ function frame(t) {
   for (const ms of [0.1, 1, 10, 100]) {
     const r = (0.16 + 0.78 * (Math.log10(ms) - Math.log10(0.05)) / (Math.log10(500) - Math.log10(0.05))) * R;
     ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = "rgba(108,115,123,.9)"; ctx.fillText(ms + " ms", cx + 6, cy - r - 7);
+    if (W > 520 || ms === 1 || ms === 100) { ctx.fillStyle = "rgba(108,115,123,.9)"; ctx.fillText(ms + " ms", cx + 6, cy - r - 7); }
   }
   // positions ease towards their targets
   for (const p of S.peers) { const q = pos[p.name]; if (!q) continue; const tr = targetR(p); q.r = q.r == null ? tr : q.r + (tr - q.r) * 0.08; }
@@ -234,7 +232,7 @@ function frame(t) {
     const up = p.state === "connected";
     const isHot = hot === p.name || (mouse && Math.hypot(mouse[0] - b[0], mouse[1] - b[1]) < 14);
     if (isHot) mouseHit = p;
-    star(b[0], b[1], up ? 3.2 : 2.6, up, p.name, up ? fmtMs(p.rtt_ms) : p.state, up ? "#e6eaee" : "#6c737b", isHot, b[0] < cx);
+    star(b[0], b[1], up ? 3.2 : 2.6, up, p.name, W < 520 ? null : up ? fmtMs(p.rtt_ms) : p.state, up ? "#e6eaee" : "#6c737b", isHot, b[0] < cx);
   }
   const tip = $("#tip");
   if (mouseHit && mouse) {
