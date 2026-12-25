@@ -800,3 +800,56 @@ mod props {
         assert!(sim.nodes[1].rt.node.stats().drop_replay >= 300, "the duplicates were seen and refused");
     }
 }
+
+/// Which endpoint a packet for `dst` is headed to, seen from a node that has only read the lists it is given.
+mod addresses {
+    use super::*;
+    use crate::node::{Node, build_ipv4_udp};
+    use std::net::Ipv4Addr;
+
+    fn ip(last: u8) -> Ipv4Addr {
+        Ipv4Addr::new(10, 77, 0, last)
+    }
+
+    /// Adopts `v1`, then `v2`, as node 0, and checks that every member of `v2` is routed by its own address.
+    fn check(sim: &Sim, v1: &[(usize, Ipv4Addr)], v2: &[(usize, Ipv4Addr)]) {
+        let mut node =
+            Node::new(fast(), sim.secret(0), sim.network, &sim.list_with(1, v1), sim.clock.read(), [3; 32]).unwrap();
+        let mut out = Output::new();
+        node.offer_list(sim.clock.read(), sim.list_with(2, v2).as_bytes(), &mut out).unwrap();
+        let mine = v2.iter().find(|(i, _)| *i == 0).unwrap().1;
+        for &(i, addr) in v2.iter().filter(|(i, _)| *i != 0) {
+            let mut out = Output::new();
+            node.handle_packet(sim.clock.read(), &build_ipv4_udp(mine, addr, 1, 2, b"x"), &mut out);
+            let to: Vec<_> = out.datagrams().map(|(to, _)| to).collect();
+            assert_eq!(to, vec![Sim::endpoint_of(i)], "a packet for {addr} must start a handshake with member {i}");
+        }
+        assert_eq!(node.stats().drop_no_route, 0, "no member's address is missing from the routing table");
+        assert_eq!(node.by_addr.len(), v2.len() - 1);
+    }
+
+    #[test]
+    fn a_new_member_takes_an_address_freed_by_a_member_listed_after_it() {
+        // n01 is new and sorts before n02, which moves away from .3 in the same list.
+        let sim = Sim::new(4, fast(), 1);
+        check(&sim, &[(0, ip(1)), (2, ip(3))], &[(0, ip(1)), (1, ip(3)), (2, ip(13))]);
+    }
+
+    #[test]
+    fn a_new_member_takes_an_address_freed_by_a_member_listed_before_it() {
+        let sim = Sim::new(4, fast(), 1);
+        check(&sim, &[(0, ip(1)), (2, ip(3))], &[(0, ip(1)), (2, ip(13)), (3, ip(3))]);
+    }
+
+    #[test]
+    fn two_members_can_swap_addresses() {
+        let sim = Sim::new(4, fast(), 1);
+        check(&sim, &[(0, ip(1)), (1, ip(2)), (2, ip(3))], &[(0, ip(1)), (1, ip(3)), (2, ip(2))]);
+    }
+
+    #[test]
+    fn a_removed_member_frees_its_address_for_a_new_one() {
+        let sim = Sim::new(4, fast(), 1);
+        check(&sim, &[(0, ip(1)), (1, ip(2)), (2, ip(3))], &[(0, ip(1)), (2, ip(3)), (3, ip(2))]);
+    }
+}

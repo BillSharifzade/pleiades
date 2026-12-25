@@ -989,6 +989,9 @@ impl Node {
                 }
             }
         }
+        // Addresses can move between members inside one list, so the table is rebuilt once every update is in.
+        self.by_addr =
+            self.peers.iter().enumerate().filter_map(|(i, p)| p.as_ref().map(|p| (p.member.addr, i))).collect();
         let behind: Vec<usize> = self
             .peers
             .iter()
@@ -1004,10 +1007,6 @@ impl Node {
 
     fn update_peer(&mut self, pid: usize, m: Member) {
         let Some(p) = self.peers.get_mut(pid).and_then(Option::as_mut) else { return };
-        if p.member.addr != m.addr {
-            self.by_addr.remove(&p.member.addr);
-            self.by_addr.insert(m.addr, pid);
-        }
         if p.member.endpoint != m.endpoint {
             p.endpoint = m.endpoint.map(SocketAddr::V4);
         }

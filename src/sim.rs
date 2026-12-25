@@ -435,12 +435,22 @@ impl Sim {
 
     /// A signed list of members `0..n` except those in `without`, at `version`.
     pub fn list(&self, version: u64, n: usize, without: &[usize]) -> SignedList {
-        let members = (0..n)
-            .filter(|i| !without.contains(i))
-            .map(|i| Member {
+        let members: Vec<(usize, Ipv4Addr)> =
+            (0..n).filter(|i| !without.contains(i)).map(|i| (i, Self::addr_of(i))).collect();
+        self.list_with(version, &members)
+    }
+
+    /// A signed list of the given members, each as (index, private address), at `version`.
+    /// Members are listed in index order, which is the name order the format requires.
+    pub fn list_with(&self, version: u64, members: &[(usize, Ipv4Addr)]) -> SignedList {
+        let mut members = members.to_vec();
+        members.sort_by_key(|(i, _)| *i);
+        let members = members
+            .into_iter()
+            .map(|(i, addr)| Member {
                 name: format!("n{i:02}"),
                 key: self.secret(i).public().unwrap_or(PublicKey([0; 32])),
-                addr: Self::addr_of(i),
+                addr,
                 endpoint: match Self::endpoint_of(i) {
                     SocketAddr::V4(v4) => Some(v4),
                     SocketAddr::V6(_) => None,
