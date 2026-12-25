@@ -27,6 +27,8 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
       - name: Tests
         run: cargo test --all-features
+      - name: Tests without the C dependency
+        run: cargo test --lib --no-default-features
       - name: Release build
         run: cargo build --release --locked
 

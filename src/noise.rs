@@ -185,7 +185,12 @@ impl CryptoResolver for SeededResolver {
     }
 
     fn resolve_cipher(&self, choice: &CipherChoice) -> Option<Box<dyn Cipher>> {
-        DefaultResolver.resolve_cipher(choice).map(|c| Box::new(Wiping(c)) as Box<dyn Cipher>)
+        #[cfg(feature = "ring")]
+        let cipher =
+            snow::resolvers::RingResolver.resolve_cipher(choice).or_else(|| DefaultResolver.resolve_cipher(choice));
+        #[cfg(not(feature = "ring"))]
+        let cipher = DefaultResolver.resolve_cipher(choice);
+        cipher.map(|c| Box::new(Wiping(c)) as Box<dyn Cipher>)
     }
 }
 
@@ -196,9 +201,15 @@ impl CryptoResolver for SeededResolver {
 /// key, ephemeral private keys) are not wiped; that is a limit of the crate.
 struct Wiping(Box<dyn Cipher>);
 
+impl Wiping {
+    fn wipe(&mut self) {
+        self.0.set(&[0u8; 32]);
+    }
+}
+
 impl Drop for Wiping {
     fn drop(&mut self) {
-        self.0.set(&[0u8; 32]);
+        self.wipe();
     }
 }
 
@@ -236,6 +247,29 @@ mod tests {
 
     fn id(k: u8, network: &NetworkKey) -> Identity {
         Identity::new(SecretKey::from_bytes([k; 32]), network).unwrap()
+    }
+
+    #[test]
+    fn a_wiped_cipher_holds_the_zero_key() {
+        let resolver = SeededResolver { seed: [0; 32] };
+        let choice = CipherChoice::ChaChaPoly;
+        let seal = |c: &dyn Cipher| {
+            let mut out = [0u8; 32];
+            let n = c.encrypt(7, b"aad", b"sixteen byte msg", &mut out);
+            (out, n)
+        };
+        let mut key = resolver.resolve_cipher(&choice).unwrap();
+        key.set(&[9u8; 32]);
+        let before = seal(key.as_ref());
+
+        // The wrapper's wipe is what runs on drop: afterwards the stored key is all zeros.
+        let mut wiping = Wiping(key);
+        wiping.wipe();
+        let after = seal(&wiping);
+        let mut zero = resolver.resolve_cipher(&choice).unwrap();
+        zero.set(&[0u8; 32]);
+        assert_ne!(before, after, "the old key is no longer in use");
+        assert_eq!(after, seal(zero.as_ref()), "the cipher now holds the all-zero key");
     }
 
     #[test]
