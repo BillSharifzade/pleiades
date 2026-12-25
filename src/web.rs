@@ -315,10 +315,25 @@ pub fn serve_unix(
     }))
 }
 
+/// Opens the control socket, saying in plain words why it cannot be used.
+fn connect(path: &Path) -> Result<std::os::unix::net::UnixStream, Error> {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound, PermissionDenied};
+    std::os::unix::net::UnixStream::connect(path).map_err(|e| match e.kind() {
+        PermissionDenied => Error::Config(format!(
+            "cannot read the control socket {}: permission denied. Only the user that started the node can use it, \
+             so a node started with sudo needs sudo here too",
+            path.display()
+        )),
+        NotFound | ConnectionRefused => {
+            Error::Config(format!("nothing is listening on {}: is the node running?", path.display()))
+        }
+        _ => Error::io(path, e),
+    })
+}
+
 /// Sends a signed list to a daemon's control socket and returns its verdict.
 pub fn push_list(path: &Path, list: &[u8]) -> Result<String, Error> {
-    use std::os::unix::net::UnixStream;
-    let mut s = UnixStream::connect(path).map_err(|e| Error::io(path, e))?;
+    let mut s = connect(path)?;
     s.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| Error::io(path, e))?;
     let head = format!(
         "POST /api/list HTTP/1.1\r\nHost: pleiades\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -338,8 +353,7 @@ pub fn push_list(path: &Path, list: &[u8]) -> Result<String, Error> {
 
 /// Fetches `/api/state` from a daemon's control socket.
 pub fn fetch_state(path: &Path) -> Result<String, Error> {
-    use std::os::unix::net::UnixStream;
-    let mut s = UnixStream::connect(path).map_err(|e| Error::io(path, e))?;
+    let mut s = connect(path)?;
     s.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e| Error::io(path, e))?;
     s.write_all(b"GET /api/state HTTP/1.1\r\nHost: pleiades\r\nConnection: close\r\n\r\n")
         .map_err(|e| Error::io(path, e))?;

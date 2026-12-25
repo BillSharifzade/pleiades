@@ -29,14 +29,16 @@ pleiades draft --label home \
   --member beta=<beta public key>@10.77.0.2 > list.txt
 pleiades sign --key network.key list.txt -o members.signed
 sudo pleiades up --key alpha.key --network-key network.key.pub --members members.signed --web 127.0.0.1:41600
-pleiades status --watch
+sudo pleiades status --watch
 ```
 
 A member with no endpoint (`beta` above) can still connect out to members that have one. To add or remove a machine, edit the list, sign it again with a higher `--version`, and hand it to any one running node:
 
 ```
-pleiades push members-v2.signed
+sudo pleiades push members-v2.signed
 ```
+
+`status` and `push` talk to the running node through a control socket. A node started with `sudo` creates it as `/run/pleiades/pleiades0.sock`, owned by root with mode 0600, so these two commands need `sudo` as well. A node started by another user (for example with only `CAP_NET_ADMIN`) puts it in `$XDG_RUNTIME_DIR`. There is no fallback to `/tmp`, and if neither place is available `up` stops and asks for `--control PATH`. If the socket exists but cannot be read, the command says so and exits with status 1.
 
 The node checks the signature and the version, adopts the list, and passes it on to the others over their encrypted sessions.
 

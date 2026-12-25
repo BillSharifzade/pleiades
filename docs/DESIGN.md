@@ -175,6 +175,9 @@ assembly per peer, 10 s timeout, size capped), verifies the signature, and refus
 its own version. The daemon writes an adopted list to its `--members` file through a temporary file that is
 synced, a rename, and a sync of the directory, so after a power cut the file holds the old list or the new one.
 
+The table that maps a private address to a member is rebuilt from the member list after every adoption, so a
+list may move an address from one member to another, or swap two, in any order.
+
 **Removal.** When a list drops a member, every node that adopts it first sends that member the new list
 one last time over their live session, then deletes its sessions and forgets it. From then on its
 handshakes are refused. The member, if honest, sees it is gone and stops. A removed member that ignores the
@@ -281,7 +284,13 @@ with the new `--network-key` (delete any saved list newer than the new key's fir
 ### Local attackers on a member's machine
 
 A process that can write to the TUN interface acts as that node, as with any VPN. The control socket is mode
-0600. The optional web view binds only to loopback, serves read-only data, requires a `Host` header naming
+0600 and is created inside a private directory and renamed into place, so it is never reachable by others even
+briefly. A node run as root puts it in `/run/pleiades/` (created mode 0755; the daemon refuses a directory that
+is not owned by root or that others can write to). Any other user gets `$XDG_RUNTIME_DIR`. There is no fallback
+to `/tmp`, where another local user could put a socket first and answer `status` and `push` in the daemon's
+place; with neither directory available `up` asks for `--control`. `status` and `push` look in both places and,
+when the socket belongs to another user, say that it cannot be read and that a node started with `sudo` needs
+`sudo` here. The optional web view binds only to loopback, serves read-only data, requires a `Host` header naming
 its own address (against DNS rebinding) and sets a CSP with a per-response nonce; it has no
 authentication, so any local user can read the peer table. Private key files with group or world access
 are refused.

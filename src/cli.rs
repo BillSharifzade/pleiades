@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use crate::daemon::{UpOptions, default_control_path};
+use crate::daemon::{UpOptions, find_control};
 use crate::error::Error;
 use crate::keys::{NetworkKey, NetworkSigner, PublicKey, SecretKey};
 use crate::log::{self, Level};
@@ -100,7 +100,8 @@ enum Cmd {
         /// Serve the live web view on this loopback address.
         #[arg(long, value_name = "ADDR:PORT")]
         web: Option<SocketAddr>,
-        /// Control socket for `status` (default: $XDG_RUNTIME_DIR/pleiades-IFACE.sock, else /tmp).
+        /// Control socket for `status` and `push` (default: /run/pleiades/IFACE.sock when run as root, else
+        /// `$XDG_RUNTIME_DIR`/IFACE.sock).
         #[arg(long)]
         control: Option<PathBuf>,
         /// Log more: -v for handshake detail.
@@ -114,7 +115,7 @@ enum Cmd {
         /// Interface name of the node to ask.
         #[arg(long, default_value = "pleiades0")]
         iface: String,
-        /// Control socket (overrides --iface).
+        /// Control socket (default: looked up from --iface in /run/pleiades and `$XDG_RUNTIME_DIR`).
         #[arg(long)]
         control: Option<PathBuf>,
     },
@@ -123,7 +124,7 @@ enum Cmd {
         /// Interface name of the node to ask.
         #[arg(long, default_value = "pleiades0")]
         iface: String,
-        /// Control socket (overrides --iface).
+        /// Control socket (default: looked up from --iface in /run/pleiades and `$XDG_RUNTIME_DIR`).
         #[arg(long)]
         control: Option<PathBuf>,
         /// Print the raw JSON.
@@ -165,7 +166,6 @@ fn run(cmd: Cmd) -> Result<(), Error> {
                 0 => Level::Info,
                 _ => Level::Debug,
             });
-            let control = control.unwrap_or_else(|| default_control_path(&iface));
             let opts = UpOptions { key, network_key, members, listen, iface, mtu, web, control };
             let stop = Arc::new(AtomicBool::new(false));
             for sig in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
@@ -175,13 +175,19 @@ fn run(cmd: Cmd) -> Result<(), Error> {
             daemon::run(&opts, &stop)
         }
         Cmd::Push { list, iface, control } => {
-            let path = control.unwrap_or_else(|| default_control_path(&iface));
+            let path = match control {
+                Some(p) => p,
+                None => find_control(&iface)?,
+            };
             let bytes = std::fs::read(&list).map_err(|e| Error::io(&list, e))?;
             println!("{}", web::push_list(&path, &bytes)?);
             Ok(())
         }
         Cmd::Status { iface, control, json, watch } => {
-            let path = control.unwrap_or_else(|| default_control_path(&iface));
+            let path = match control {
+                Some(p) => p,
+                None => find_control(&iface)?,
+            };
             status(&path, json, watch)
         }
     }

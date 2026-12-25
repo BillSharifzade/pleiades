@@ -49,8 +49,8 @@ pub struct UpOptions {
     pub mtu: usize,
     /// Optional loopback address for the web view.
     pub web: Option<SocketAddr>,
-    /// Control socket path.
-    pub control: PathBuf,
+    /// Control socket path; `None` picks the default for the user (see [`default_control_path`]).
+    pub control: Option<PathBuf>,
 }
 
 /// The TUN interface as a [`Device`].
@@ -124,10 +124,97 @@ impl Transport for UdpTransport {
     }
 }
 
-/// Default location of the control socket for an interface.
-pub fn default_control_path(iface: &str) -> PathBuf {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
-    dir.join(format!("pleiades-{iface}.sock"))
+/// Directory for the control sockets of daemons running as root.
+const RUN_DIR: &str = "/run/pleiades";
+
+/// The effective user id, read from `/proc` because the crate forbids the unsafe call that would ask directly.
+fn effective_uid() -> Option<u32> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// The directories a control socket may live in, as `(where a daemon puts it, where a client looks, in order)`.
+///
+/// A daemon running as root uses `/run/pleiades`, which only root can create. Any other user uses
+/// `$XDG_RUNTIME_DIR`. There is no fallback to `/tmp`, where another local user could create the socket first.
+fn control_dirs(root: bool, runtime: Option<PathBuf>) -> (Option<PathBuf>, Vec<PathBuf>) {
+    let runtime = runtime.filter(|p| p.is_absolute());
+    let system = PathBuf::from(RUN_DIR);
+    if root {
+        (Some(system.clone()), std::iter::once(system).chain(runtime).collect())
+    } else {
+        (runtime.clone(), runtime.into_iter().chain(std::iter::once(system)).collect())
+    }
+}
+
+fn control_file(iface: &str) -> Result<String, Error> {
+    let plain = !iface.is_empty()
+        && iface.len() <= 15
+        && iface.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
+    if !plain || iface.starts_with('.') {
+        return Err(Error::Config(format!("`{iface}` is not a usable interface name")));
+    }
+    Ok(format!("{iface}.sock"))
+}
+
+fn current_dirs() -> (Option<PathBuf>, Vec<PathBuf>) {
+    control_dirs(effective_uid() == Some(0), std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from))
+}
+
+/// Where a daemon for `iface` puts its control socket when `--control` is not given.
+pub fn default_control_path(iface: &str) -> Result<PathBuf, Error> {
+    let file = control_file(iface)?;
+    match current_dirs().0 {
+        Some(dir) => Ok(dir.join(file)),
+        None => Err(Error::Config(
+            "$XDG_RUNTIME_DIR is not set and this is not root, so there is no safe place for the control socket: \
+             pass --control PATH"
+                .into(),
+        )),
+    }
+}
+
+/// Finds the control socket of the node running on `iface`, in the places a daemon would have put it.
+pub fn find_control(iface: &str) -> Result<PathBuf, Error> {
+    let file = control_file(iface)?;
+    let places: Vec<PathBuf> = current_dirs().1.into_iter().map(|d| d.join(&file)).collect();
+    if let Some(found) = places.iter().find(|p| std::fs::symlink_metadata(p).is_ok()) {
+        return Ok(found.clone());
+    }
+    let looked = places.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+    Err(Error::Config(format!(
+        "no control socket for `{iface}` (looked in {looked}): is the node running? A node started with --control \
+         needs the same flag here"
+    )))
+}
+
+/// Creates `/run/pleiades` if it is missing, or checks that it can be trusted: a real directory, owned by root,
+/// writable by no one else.
+fn ensure_run_dir(dir: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.is_dir() && m.uid() == 0 && m.mode() & 0o022 == 0 => Ok(()),
+        Ok(_) => Err(Error::Config(format!(
+            "{} must be a directory owned by root that no one else can write to",
+            dir.display()
+        ))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            std::fs::DirBuilder::new().mode(0o755).create(dir).map_err(|e| Error::io(dir, e))?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).map_err(|e| Error::io(dir, e))
+        }
+        Err(e) => Err(Error::io(dir, e)),
+    }
+}
+
+fn resolve_control(opts: &UpOptions) -> Result<PathBuf, Error> {
+    if let Some(p) = &opts.control {
+        return Ok(p.clone());
+    }
+    let path = default_control_path(&opts.iface)?;
+    if let Some(dir) = path.parent().filter(|d| *d == Path::new(RUN_DIR)) {
+        ensure_run_dir(dir)?;
+    }
+    Ok(path)
 }
 
 /// Writes `bytes` to `path` through a temporary file and a rename. The file and then the directory are
@@ -155,6 +242,7 @@ pub fn run(opts: &UpOptions, stop: &Arc<AtomicBool>) -> Result<(), Error> {
     getrandom::fill(&mut seed).map_err(|_| Error::Entropy)?;
     let node = Node::new(cfg, secret, network, &list, clock.read(), seed)?;
 
+    let control = resolve_control(opts)?;
     let (addr, subnet) = (node.local_addr(), node.subnet());
     let port = node_port(&node, opts.listen);
     let listen = opts.listen.unwrap_or_else(|| SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port)));
@@ -170,7 +258,7 @@ pub fn run(opts: &UpOptions, stop: &Arc<AtomicBool>) -> Result<(), Error> {
     let shared: Shared = Arc::new(Mutex::new(Arc::new(String::from("{}"))));
     let stop_web = Arc::new(AtomicBool::new(false));
     let (list_tx, list_rx) = mpsc::channel();
-    let mut threads = vec![web::serve_unix(&opts.control, Arc::clone(&shared), Arc::clone(&stop_web), list_tx)?];
+    let mut threads = vec![web::serve_unix(&control, Arc::clone(&shared), Arc::clone(&stop_web), list_tx)?];
     if let Some(w) = opts.web {
         let (bound, h) = web::serve_tcp(w, Arc::clone(&shared), Arc::clone(&stop_web))?;
         info!("web view on http://{bound}/");
@@ -184,7 +272,7 @@ pub fn run(opts: &UpOptions, stop: &Arc<AtomicBool>) -> Result<(), Error> {
         opts.iface,
         udp.local_addr().map_or_else(|_| listen.to_string(), |a| a.to_string()),
         node.list().version(),
-        opts.control.display()
+        control.display()
     );
     let mut rt = Runtime::new(node, tun, udp, clock);
     let result = event_loop(&mut rt, &mut poll, &shared, &list_rx, &opts.members, stop);
@@ -192,7 +280,7 @@ pub fn run(opts: &UpOptions, stop: &Arc<AtomicBool>) -> Result<(), Error> {
     for t in threads {
         let _ = t.join();
     }
-    let _ = std::fs::remove_file(&opts.control);
+    let _ = std::fs::remove_file(&control);
     info!("stopped");
     result
 }
@@ -287,6 +375,39 @@ mod tests {
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, vec![std::ffi::OsString::from("members.list")]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    #[test]
+    fn root_uses_the_system_directory_and_never_tmp() {
+        let (daemon, client) = control_dirs(true, Some(p("/run/user/1000")));
+        assert_eq!(daemon, Some(p("/run/pleiades")));
+        assert_eq!(client, [PathBuf::from("/run/pleiades"), PathBuf::from("/run/user/1000")]);
+        assert_eq!(control_dirs(true, None).1, [PathBuf::from("/run/pleiades")]);
+    }
+
+    #[test]
+    fn a_user_uses_the_runtime_directory_and_never_tmp() {
+        let (daemon, client) = control_dirs(false, Some(p("/run/user/1000")));
+        assert_eq!(daemon, Some(p("/run/user/1000")));
+        assert_eq!(client, [PathBuf::from("/run/user/1000"), PathBuf::from("/run/pleiades")]);
+        // Without a runtime directory a daemon has no default place; a client still looks where root's would be.
+        let (daemon, client) = control_dirs(false, None);
+        assert_eq!((daemon, client), (None, vec![PathBuf::from("/run/pleiades")]));
+        // A relative or empty value is not a directory anyone can trust.
+        assert_eq!(control_dirs(false, Some(p("tmp"))).0, None);
+        assert_eq!(control_dirs(false, Some(p(""))).0, None);
+    }
+
+    #[test]
+    fn interface_names_cannot_escape_the_directory() {
+        assert_eq!(control_file("pleiades0").unwrap(), "pleiades0.sock");
+        for bad in ["", "..", "../x", "a/b", ".hidden", "name with space", "waytoolonginterfacename"] {
+            assert!(control_file(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

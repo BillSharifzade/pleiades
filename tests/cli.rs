@@ -187,3 +187,68 @@ fn help_and_version_work() {
         assert!(ok(&[sub, "--help"]).contains("Usage"), "{sub}");
     }
 }
+
+fn running_as_root() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
+}
+
+fn pleiades_in(runtime_dir: Option<&std::path::Path>, args: &[&str]) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_pleiades"));
+    cmd.args(args).env_remove("XDG_RUNTIME_DIR");
+    if let Some(d) = runtime_dir {
+        cmd.env("XDG_RUNTIME_DIR", d);
+    }
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{args:?} should be refused");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn status_says_where_it_looked_when_no_node_runs() {
+    let d = Dir::new("lookup");
+    let err = pleiades_in(Some(&d.0), &["status"]);
+    assert!(err.contains(&d.file("pleiades0.sock")), "{err}");
+    assert!(err.contains("/run/pleiades/pleiades0.sock"), "{err}");
+    // No runtime directory: only the system place is searched, never a shared directory such as /tmp.
+    let err = pleiades_in(None, &["status", "--iface", "mesh9"]);
+    assert!(err.contains("/run/pleiades/mesh9.sock") && !err.contains("/tmp/"), "{err}");
+    assert!(pleiades_in(Some(&d.0), &["status", "--iface", "../x"]).contains("not a usable interface name"));
+}
+
+#[test]
+fn up_without_a_safe_socket_location_refuses_before_touching_the_network() {
+    if running_as_root() {
+        return;
+    }
+    let d = Dir::new("noruntime");
+    network(&d);
+    let err = pleiades_in(
+        None,
+        &[
+            "up",
+            "--key",
+            &d.file("a.key"),
+            "--network-key",
+            &d.file("net.key.pub"),
+            "--members",
+            &d.file("list.signed"),
+        ],
+    );
+    assert!(err.contains("--control"), "{err}");
+}
+
+#[test]
+fn a_socket_that_cannot_be_read_is_explained() {
+    if running_as_root() {
+        return; // root can open any socket, so there is nothing to refuse
+    }
+    let d = Dir::new("denied");
+    let path = d.file("locked.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    for args in [vec!["status", "--control", &path], vec!["push", "--control", &path, "/dev/null"]] {
+        let err = pleiades_in(None, &args);
+        assert!(err.contains("permission denied") && err.contains("sudo") && err.contains("locked.sock"), "{err}");
+    }
+}
