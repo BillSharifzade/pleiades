@@ -58,7 +58,7 @@ fn network(d: &Dir) -> (String, String) {
         "--label",
         "test",
         "--member",
-        &format!("alpha={a}@10.77.0.1@192.0.2.1:41600"),
+        &format!("alpha={a}@10.77.0.1@192.0.2.1:21600"),
         "--member",
         &format!("beta={b}@10.77.0.2"),
     ]);

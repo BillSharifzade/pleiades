@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Starts a six-node mesh in private network namespaces, with different latencies and some traffic,
-# and serves the live view of node 1 on 127.0.0.1:41601 (inside the namespace).
+# and serves the live view of node 1 on 127.0.0.1:21601 (inside the namespace).
 #
 #   scripts/demo.sh                 run until interrupted, printing the status table of node 1 every few seconds
 #   SHOT=out.png scripts/demo.sh    wait for the mesh to settle, save a screenshot of the web view, and exit
@@ -56,7 +56,7 @@ done
 for i in $(seq 1 $N); do
   cp "$WORK/list.signed" "$WORK/m$i.signed"
   in_ns "$i" "$BIN" up --key "$WORK/n$i.key" --network-key "$WORK/net.key.pub" --members "$WORK/m$i.signed" \
-    --iface plt0 --control "$WORK/c$i.sock" --web "127.0.0.1:41601" >"$WORK/log$i" 2>&1 &
+    --iface plt0 --control "$WORK/c$i.sock" --web "127.0.0.1:21601" >"$WORK/log$i" 2>&1 &
   PIDS+=("$!")
 done
 
@@ -79,12 +79,12 @@ if [ -n "${SHOT:-}" ]; then
   H=${SHOT_HEIGHT:-600}
   in_ns 1 google-chrome-stable --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
     --user-data-dir="$WORK/chrome" --window-size="$W,$H" --timeout=7000 \
-    --screenshot="$SHOT" "http://127.0.0.1:41601/" >/dev/null 2>&1
+    --screenshot="$SHOT" "http://127.0.0.1:21601/" >/dev/null 2>&1
   [ -n "${SHOT_TEXT:-}" ] && "$BIN" status --control "$WORK/c1.sock" >"$SHOT_TEXT"
   exit 0
 fi
 
-echo "demo: view at http://127.0.0.1:41601/ (inside node 1's namespace); Ctrl-C to stop" >&2
+echo "demo: view at http://127.0.0.1:21601/ (inside node 1's namespace); Ctrl-C to stop" >&2
 while true; do
   "$BIN" status --control "$WORK/c1.sock" || true
   sleep 5

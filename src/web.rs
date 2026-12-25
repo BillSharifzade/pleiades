@@ -385,8 +385,8 @@ mod tests {
 
     #[test]
     fn parses_a_normal_request() {
-        let r = parse_request(b"GET /api/state?x=1 HTTP/1.1\r\nHost: 127.0.0.1:41600\r\nAccept: */*\r\n\r\n").unwrap();
-        assert_eq!(r, req("/api/state", Some("127.0.0.1:41600")));
+        let r = parse_request(b"GET /api/state?x=1 HTTP/1.1\r\nHost: 127.0.0.1:21600\r\nAccept: */*\r\n\r\n").unwrap();
+        assert_eq!(r, req("/api/state", Some("127.0.0.1:21600")));
     }
 
     #[test]
@@ -403,13 +403,13 @@ mod tests {
 
     #[test]
     fn host_header_must_match_the_bound_address() {
-        let allowed = allowed_hosts("127.0.0.1:41600".parse().unwrap());
+        let allowed = allowed_hosts("127.0.0.1:21600".parse().unwrap());
         let s = state("{}");
-        let ok = respond(&req("/api/state", Some("127.0.0.1:41600")), &allowed, &s);
+        let ok = respond(&req("/api/state", Some("127.0.0.1:21600")), &allowed, &s);
         assert!(ok.starts_with(b"HTTP/1.1 200"));
-        let ok = respond(&req("/api/state", Some("localhost:41600")), &allowed, &s);
+        let ok = respond(&req("/api/state", Some("localhost:21600")), &allowed, &s);
         assert!(ok.starts_with(b"HTTP/1.1 200"));
-        for bad in [Some("evil.example:41600"), Some("127.0.0.1:1"), None] {
+        for bad in [Some("evil.example:21600"), Some("127.0.0.1:1"), None] {
             let r = respond(&req("/api/state", bad), &allowed, &s);
             assert!(r.starts_with(b"HTTP/1.1 403"), "{bad:?}");
         }

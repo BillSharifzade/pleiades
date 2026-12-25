@@ -17,7 +17,7 @@ cargo build --release
 scripts/demo.sh
 ```
 
-It starts six nodes with different link delays and some background traffic, and prints node 1's status every few seconds. The live view is at `http://127.0.0.1:41601/` inside node 1's namespace; `SHOT=mesh.png scripts/demo.sh` saves it as a picture instead.
+It starts six nodes with different link delays and some background traffic, and prints node 1's status every few seconds. The live view is at `http://127.0.0.1:21601/` inside node 1's namespace; `SHOT=mesh.png scripts/demo.sh` saves it as a picture instead.
 
 For real machines, one network key signs the list and each machine has its own key (`pleiades` below is `target/release/pleiades`):
 
@@ -28,7 +28,7 @@ pleiades draft --label home \
   --member alpha=<alpha public key>@10.77.0.1@203.0.113.5:51820 \
   --member beta=<beta public key>@10.77.0.2 > list.txt
 pleiades sign --key network.key list.txt -o members.signed
-sudo pleiades up --key alpha.key --network-key network.key.pub --members members.signed --web 127.0.0.1:41600
+sudo pleiades up --key alpha.key --network-key network.key.pub --members members.signed --web 127.0.0.1:21600
 sudo pleiades status --watch
 ```
 

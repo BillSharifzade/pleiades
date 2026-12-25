@@ -47,7 +47,7 @@ all_connected() { for i in $(seq 1 $N); do [ "$(connected "$i")" -eq $((N - 1)) 
 start_node() {
   local i=$1
   in_ns "$i" "$BIN" up --key "$WORK/n$i.key" --network-key "$WORK/net.key.pub" --members "$WORK/m$i.signed" \
-    --iface plt0 --control "$WORK/c$i.sock" --web "127.0.0.1:$((41600 + i))" >"$WORK/log$i" 2>&1 &
+    --iface plt0 --control "$WORK/c$i.sock" --web "127.0.0.1:$((21600 + i))" >"$WORK/log$i" 2>&1 &
   NODEPID[$i]=$!
 }
 
