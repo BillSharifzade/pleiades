@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduces every performance figure in the README.
+# Reproduces the performance figures in the README and docs/BENCHMARKS.md.
 #
 #   scripts/bench.sh                 run everything, print the tables
 #   BENCH_SECONDS=10 scripts/bench.sh   longer TCP runs (default 5 s, three alternating rounds per path)
@@ -20,9 +20,10 @@ if [ -z "${PLEIADES_BENCH_INNER:-}" ]; then
   echo "cores:  $(nproc)   kernel: $(uname -r)   load average at start: $(cut -d' ' -f1-3 /proc/loadavg)"
   echo
   echo "== protocol core, no system calls (examples/core_bench.rs)"
-  ./target/release/examples/core_bench
+  CORE=$(./target/release/examples/core_bench)
+  echo "$CORE"
   echo
-  exec env PLEIADES_BENCH_INNER=1 unshare -Urnm bash "$0" "$@"
+  exec env PLEIADES_BENCH_INNER=1 PLEIADES_BENCH_CORE="$CORE" unshare -Urnm bash "$0" "$@"
 fi
 
 BIN=$ROOT/target/release/pleiades
@@ -147,3 +148,14 @@ echo
 echo "added ping latency, pleiades over veth: $(awk -v a="$MESH_AVG" -v b="$BASE_AVG" 'BEGIN { printf "%.3f", a - b }') ms"
 echo "handshake as measured by the initiator: ${HS} ms; both nodes connected ${T_UP} ms after the processes started"
 echo "pleiades CPU while carrying TCP: ${CPU_S} s for $(awk -v b="$MESH_BYTES" 'BEGIN { printf "%.2f", b / 1e9 }') GB, both daemons together: ${CPU_PER_GB} CPU-seconds per GB"
+echo
+
+# The two tables below are the ones the README and docs/BENCHMARKS.md quote.
+core() { printf '%s\n' "$PLEIADES_BENCH_CORE" | awk -F= -v k="$1" '$1 == k { print $2 }'; }
+echo "== protocol core, CPU time of one thread: independent of how busy the machine is (timer: $(core timer))"
+printf '| %-34s | %-26s |\n' step cost
+printf '| %-34s | %-26s |\n' "full handshake, both sides" "$(awk -v u="$(core handshake_cpu_us)" 'BEGIN { printf "%.0f us (%.0f per second)", u, 1e6 / u }')"
+printf '| %-34s | %-26s |\n' "send path, $(core packet_bytes)-byte packet" "$(awk -v n="$(core encrypt_ns_per_packet)" -v g="$(core encrypt_gbit_s)" 'BEGIN { printf "%.2f us (%s Gbit/s)", n / 1000, g }')"
+printf '| %-34s | %-26s |\n' "receive path, $(core packet_bytes)-byte packet" "$(awk -v n="$(core decrypt_ns_per_packet)" -v g="$(core decrypt_gbit_s)" 'BEGIN { printf "%.2f us (%s Gbit/s)", n / 1000, g }')"
+printf '| %-34s | %-26s |\n' "ChaCha20-Poly1305 alone, seal" "$(core cipher_seal_gbit_s) Gbit/s"
+printf '| %-34s | %-26s |\n' "ChaCha20-Poly1305 alone, open" "$(core cipher_open_gbit_s) Gbit/s"
