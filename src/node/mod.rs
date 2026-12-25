@@ -1174,6 +1174,8 @@ impl Node {
                     pongs_received: p.pongs_received,
                     tx_bytes: p.tx_bytes,
                     rx_bytes: p.rx_bytes,
+                    tx_bps: p.report_rates.0,
+                    rx_bps: p.report_rates.1,
                     tx_packets: p.tx_packets,
                     rx_packets: p.rx_packets,
                     last_rx_ms: p.last_rx.map(|t| now.since(t).as_millis() as u64),

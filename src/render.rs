@@ -133,6 +133,8 @@ mod tests {
             pongs_received: 1,
             tx_bytes: 1_234_567,
             rx_bytes: 12,
+            tx_bps: 0,
+            rx_bps: 0,
             tx_packets: 1,
             rx_packets: 1,
             last_rx_ms: Some(1),

@@ -106,6 +106,10 @@ pub struct PeerInfo {
     pub tx_bytes: u64,
     /// Inner bytes received from this peer.
     pub rx_bytes: u64,
+    /// Bytes per second sent to this peer, averaged over the last report window (about 5 s).
+    pub tx_bps: u64,
+    /// Bytes per second received from this peer, averaged over the last report window.
+    pub rx_bps: u64,
     /// Inner packets sent.
     pub tx_packets: u64,
     /// Inner packets received.

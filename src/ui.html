@@ -100,9 +100,10 @@ function ingest() {
     if (b && dt > 0.05) {
       const k = 0.5; // smoothing
       const tx = Math.max(0, (p.tx_bytes - b.tx) / dt), rx = Math.max(0, (p.rx_bytes - b.rx) / dt);
-      const old = rates[p.name] || { tx: 0, rx: 0 };
+      const old = rates[p.name] || { tx: p.tx_bps, rx: p.rx_bps };
       rates[p.name] = { tx: old.tx + (tx - old.tx) * k, rx: old.rx + (rx - old.rx) * k };
     }
+    if (!rates[p.name]) rates[p.name] = { tx: p.tx_bps, rx: p.rx_bps };
     lastBytes[p.name] = { tx: p.tx_bytes, rx: p.rx_bytes };
     const h = hist[p.name] || (hist[p.name] = []);
     h.push(p.state === "connected" ? p.rtt_last_ms : null);
