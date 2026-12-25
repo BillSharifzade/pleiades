@@ -2,6 +2,9 @@
 //! packets per second through encryption, framing and replay checks.
 //!
 //! Prints `key=value` lines. `scripts/bench.sh` runs it in release mode.
+//!
+//! Times are the CPU time the thread was given, from the scheduler's accounting in `/proc`, so a busy machine
+//! does not inflate them; where that file is missing the wall clock is used and `timer=wall` says so.
 
 #![allow(
     clippy::cast_precision_loss,
@@ -14,6 +17,32 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+/// Packets per timer reading.
+const BATCH: usize = 500;
+
+/// Measures elapsed CPU time of this thread, or elapsed wall time where the scheduler does not report it.
+struct Stopwatch {
+    cpu: Option<u64>,
+    wall: Instant,
+}
+
+fn thread_cpu_ns() -> Option<u64> {
+    std::fs::read_to_string("/proc/thread-self/schedstat").ok()?.split_whitespace().next()?.parse().ok()
+}
+
+impl Stopwatch {
+    fn start() -> Self {
+        Stopwatch { cpu: thread_cpu_ns(), wall: Instant::now() }
+    }
+
+    fn elapsed(&self) -> Duration {
+        match (self.cpu, thread_cpu_ns()) {
+            (Some(a), Some(b)) => Duration::from_nanos(b.saturating_sub(a)),
+            _ => self.wall.elapsed(),
+        }
+    }
+}
+
 use pleiades::config::Config;
 use pleiades::keys::SecretKey;
 use pleiades::node::{Output, build_ipv4_udp};
@@ -22,6 +51,7 @@ use pleiades::sim::Sim;
 use pleiades::time::Clock;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!("timer={}", if thread_cpu_ns().is_some() { "thread-cpu" } else { "wall" });
     let sim = Sim::new(2, Config::default(), 1);
     let network = sim.network;
     let a = Identity::new(SecretKey::from_bytes([1; 32]), &network)?;
@@ -29,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // One full Noise IK handshake: both sides, all four Diffie-Hellman operations each way included.
     let rounds = 300u64;
-    let t = Instant::now();
+    let t = Stopwatch::start();
     for i in 0..rounds {
         let (mut init, m1) = noise::initiate(&a, b.public(), [i as u8; 32], i)?;
         let (m2, keys_b) = noise::accept(&b, [7; 32], &m1)?.respond()?;
@@ -47,13 +77,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sealed = [0u8; 1408 + 16];
     let mut opened = [0u8; 1408 + 16];
     let rounds = 50_000u64;
-    let t = Instant::now();
+    let t = Stopwatch::start();
     for n in 0..rounds {
         black_box(keys_a.seal(n, black_box(&plain), &mut sealed));
     }
     let seal = t.elapsed();
     keys_a.seal(0, &plain, &mut sealed).ok_or("seal")?;
-    let t = Instant::now();
+    let t = Stopwatch::start();
     for _ in 0..rounds {
         black_box(keys_b.open(0, black_box(&sealed), &mut opened));
     }
@@ -72,22 +102,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (left, right) = sim.nodes.split_at_mut(1);
     let (n0, n1) = (&mut left[0].rt.node, &mut right[0].rt.node);
     let pkt = build_ipv4_udp(addr0, addr1, 1, 2, &[0x5a; 1372]);
-    let (mut out0, mut out1) = (Output::new(), Output::new());
+    // Batches, so the timer is read twice per batch rather than around every packet.
+    let mut sent: Vec<Output> = (0..BATCH).map(|_| Output::new()).collect();
+    let mut out1 = Output::new();
     let count = 60_000u64;
     let mut delivered = 0u64;
     let (mut enc, mut dec) = (Duration::ZERO, Duration::ZERO);
-    for _ in 0..count {
-        out0.clear();
-        let t = Instant::now();
-        n0.handle_packet(now, black_box(&pkt), &mut out0);
-        enc += t.elapsed();
-        for (_, d) in out0.datagrams() {
-            out1.clear();
-            let t = Instant::now();
-            n1.handle_datagram(now, ep0, d, &mut out1);
-            dec += t.elapsed();
-            delivered += out1.packets().count() as u64;
+    for _ in 0..count / BATCH as u64 {
+        let t = Stopwatch::start();
+        for out in &mut sent {
+            out.clear();
+            n0.handle_packet(now, black_box(&pkt), out);
         }
+        enc += t.elapsed();
+        let t = Stopwatch::start();
+        for out in &sent {
+            for (_, d) in out.datagrams() {
+                out1.clear();
+                n1.handle_datagram(now, ep0, d, &mut out1);
+                delivered += out1.packets().count() as u64;
+            }
+        }
+        dec += t.elapsed();
     }
     assert_eq!(delivered, count, "every packet must be delivered");
     let bits = (pkt.len() as u64 * count * 8) as f64;
