@@ -76,15 +76,25 @@ cargo run --example in_memory
 
 ## Performance
 
-The protocol core with no system calls, in CPU time of one thread (`examples/core_bench.rs`, i7-13620H, four alternating runs):
+The protocol core with no system calls, in CPU time of one thread (`examples/core_bench.rs`, i7-13620H):
 
 | | cost |
 |---|---|
-| full handshake, both sides | 340 to 410 µs |
-| send path, 1400-byte packet | 0.76 to 0.86 µs |
-| receive path, 1400-byte packet | 0.76 to 0.82 µs |
+| full handshake, both sides | 332 µs |
+| send path, 1400-byte packet | 0.82 µs (13.7 Gbit/s) |
+| receive path, 1400-byte packet | 0.74 µs (15.1 Gbit/s) |
 
-Throughput through the daemon is lower, because it makes one system call per packet in each direction, and it depends heavily on what else the machine is doing. `scripts/bench.sh` measures it against a bare veth pair and kernel WireGuard; [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) has the method and results. ChaCha20-Poly1305 comes from `ring` (needs a C compiler); `--no-default-features` uses the pure Rust cipher, about 2.7 times slower per packet.
+One TCP stream between two network namespaces on that laptop, median of three rounds:
+
+| path | Gbit/s | ping, average |
+|---|---|---|
+| no tunnel (veth) | 61.8 | 0.003 ms |
+| pleiades | 3.07 | 0.038 ms |
+| kernel WireGuard | 3.07 | 0.063 ms |
+
+Read the last table with care: both ends and the TCP programs share one laptop, whose speed drops over a few minutes of load, and WireGuard is built to spread over many cores of separate machines. It shows that the daemon keeps up with the kernel in this setup, not that it would elsewhere. The daemon is far slower than the core alone; it makes one system call per packet in each direction.
+
+`scripts/bench.sh` reproduces both tables; [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) has the method and the spread. ChaCha20-Poly1305 comes from `ring` (needs a C compiler); `--no-default-features` uses the pure Rust cipher, about 2.7 times slower per packet.
 
 ## Design decisions
 

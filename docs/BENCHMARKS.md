@@ -9,12 +9,17 @@ user and network namespace and takes about two minutes. `BENCH_SECONDS` and `BEN
 Two kinds of figure appear, and only one of them can be trusted on a busy machine.
 
 * **CPU time of one thread** (the protocol core). The scheduler counts the time the thread actually ran, so other
-  programs on the machine do not change it much. These are the figures in the README.
+  programs on the machine do not change it much.
 * **Throughput and latency through the daemon.** These depend on what else is running, on frequency scaling and on
   which cores the processes land on. Between rounds of the same path on a loaded machine they vary by an order of
   magnitude. Quote them only from a run on an idle machine, and read the range column.
 
 ## Protocol core
+
+The run quoted in the README, on an otherwise idle machine: 332 µs for a full handshake (both sides), 0.82 µs to send
+and 0.74 µs to receive a 1400-byte packet, 15.7 Gbit/s to seal and 16.1 Gbit/s to open with the cipher alone.
+
+The comparison of the two ciphers comes from an earlier, busier session.
 
 Machine: Intel i7-13620H, Linux 7.3.9, restricted to 6 of its 16 threads at low priority, with other programs
 running. `core_bench` was built twice, with the pure Rust ChaCha20-Poly1305 and with the `ring` feature, and the two
@@ -47,34 +52,41 @@ twice per batch of 500 packets, and uses the wall clock only if that file is mis
 
 ## Through the daemon
 
-The figures below are from one run of the build before the cipher change (pure Rust cipher), on the machine above
-with a load average of 24 to 26. They are kept for the shape of the result, not for the numbers: the bare veth
-pair ran between 1.7 and 18.6 Gbit/s from one round to the next. Kernel WireGuard is `wg` 1.0.20260223 with the
-same MTU of 1420.
+Intel i7-13620H laptop, Linux 7.3.9, ten hardware threads for the daemons and the TCP programs, no other program using
+more than a few percent of the CPU. Kernel WireGuard is `wg` 1.0.20260223 with the same MTU of 1420; its kernel threads
+may use all 16 hardware threads.
 
 ```
-== results (load average now: 24.05 25.28 26.47; 3 rounds of 5 s per path)
+== results (3 rounds of 5 s per path)
 | path               |   Gbit/s |       range | ping avg ms | ping max ms |
-| veth, no tunnel    |    10.91 | 1.676-18.617 |      0.028 |      0.054 |
-| pleiades           |     0.16 | 0.129-0.207 |      0.122 |      0.563 |
-| kernel WireGuard   |    0.711 | 0.697-0.862 |      0.175 |      0.522 |
+| veth, no tunnel    |    61.82 | 26.431-65.701 |      0.003 |      0.027 |
+| pleiades           |    3.071 | 3.022-3.076 |      0.038 |      0.222 |
+| kernel WireGuard   |     3.07 | 3.058-3.097 |      0.063 |      0.467 |
 
-added ping latency, pleiades over veth: 0.094 ms
-handshake as measured by the initiator: 10.995 ms; both nodes connected 2395 ms after the processes started
-pleiades CPU while carrying TCP: 7.5 s for 0.32 GB, both daemons together: 23.63 CPU-seconds per GB
+added ping latency, pleiades over veth: 0.035 ms
+handshake as measured by the initiator: 0.314 ms; both nodes connected 305 ms after the processes started
+pleiades CPU while carrying TCP: 23.4 s for 5.74 GB, both daemons together: 4.08 CPU-seconds per GB
 ```
+
+The equal medians are a coincidence. A second run with 4-second rounds, alternating the two tunnels, gave:
+
+| | round 1 | round 2 | round 3 | four streams at once |
+|---|---|---|---|---|
+| pleiades | 3.87 | 3.69 | 2.95 | 2.82 |
+| kernel WireGuard | 3.13 | 2.32 | 2.31 | 2.30 |
 
 What can be said from it:
 
-* At that load no throughput comparison is meaningful. A short run at a load average near 6 on the current build
-  (one round of one second per path, so only a smoke test of the script) gave pleiades 2.0 and kernel WireGuard
-  3.7 Gbit/s.
-* The daemon is single-threaded and makes one system call per packet in each direction. It reads from the TUN
-  interface without segmentation offload, so a TCP stream arrives in segments of about 1400 bytes, where a
-  kernel tunnel can handle segments of up to 64 KB. This is the likely reason why the daemon is far below the
-  15 Gbit/s the core can seal and open; it has not been measured separately.
-* The initiator saw a handshake complete in 11 ms under that load, and in 1 ms on a quieter machine, against
-  about 0.4 ms of CPU for both sides in the core benchmark: the rest is the network and scheduling.
+* Every path slowed down over a few minutes of load, the one without a tunnel too: 62 Gbit/s in the first run, 26 to
+  28 at the end of the second. Heat is the likely cause; clock speeds were not recorded. Compare the paths within a
+  run, not between runs.
+* While carrying one stream, the whole machine used about 2.5 cores with pleiades and 4.7 with WireGuard, including the
+  Python sender and receiver. WireGuard hands packets to every core, which pays off when the two ends are separate
+  machines with cores to spare. Here both ends share one power budget.
+* So this is a comparison for one laptop talking to itself. It does not show how the two compare over a real network,
+  with many peers, or on a server.
+* Each daemon was busy for about three quarters of one core. It makes one system call per packet in each direction and
+  reads from the TUN interface without segmentation offload, so a TCP stream arrives in segments of about 1400 bytes.
 * The ping columns are 500 pings 10 ms apart, sent while the paths carried no other traffic.
 
 ## Reproducing
@@ -85,6 +97,6 @@ WG=/path/to/wg scripts/bench.sh                 # with kernel WireGuard
 BENCH_SECONDS=1 BENCH_ROUNDS=1 scripts/bench.sh # a quick check that it works
 ```
 
-The script ends with the table the README quotes (the protocol core, in CPU time). It needs `cargo`, `python3`,
+The script ends with the protocol core table, in CPU time. It needs `cargo`, `python3`,
 `ip`, `ping` and unprivileged user namespaces, and touches no interface, route or firewall rule outside its own
 namespaces.
