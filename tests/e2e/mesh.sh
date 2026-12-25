@@ -159,4 +159,23 @@ in_ns 1 ping -c 2 -W 2 -q 10.77.0.2 >/dev/null || fail "n2 unreachable after res
 grep -q 'n2 up:.*list v2' "$WORK/log2" || fail "restarted n2 did not use the saved v2 list"
 log "6. a restarted node rejoined, with the list it had saved"
 
+# --- 7. a node started as root without --control ---------------------------------------------
+# Inside this user namespace the script is root, so the default is /run/pleiades. /run is replaced by an empty
+# tmpfs that only this mount namespace sees, so nothing on the host is touched.
+mount -t tmpfs tmpfs /run || { log "7. SKIPPED default control socket: cannot mount a tmpfs on /run here"; log "all checks passed"; exit 0; }
+kill "${NODEPID[3]}"
+wait "${NODEPID[3]}" 2>/dev/null || true
+in_ns 3 "$BIN" up --key "$WORK/n3.key" --network-key "$WORK/net.key.pub" --members "$WORK/m3.signed" \
+  --iface plt0 >"$WORK/log3" 2>&1 &
+NODEPID[3]=$!
+wait_for "the default control socket" 40 test -S /run/pleiades/plt0.sock
+[ "$(stat -c '%a %u' /run/pleiades)" = "755 0" ] || fail "/run/pleiades is $(stat -c '%a %u' /run/pleiades), want 755 owned by root"
+[ "$(stat -c '%a %u' /run/pleiades/plt0.sock)" = "600 0" ] || fail "the control socket is $(stat -c '%a %u' /run/pleiades/plt0.sock), want 600 owned by root"
+default_status() { "$BIN" status --iface plt0 | grep -c ' connected ' | grep -qx 2; }
+wait_for "status to find the node without --control" 60 default_status
+kill "${NODEPID[3]}"
+wait "${NODEPID[3]}" 2>/dev/null || true
+[ ! -e /run/pleiades/plt0.sock ] || fail "default control socket left behind after SIGTERM"
+log "7. started as root without --control: /run/pleiades is 755, the socket is 600 and status finds it by interface name"
+
 log "all checks passed"
