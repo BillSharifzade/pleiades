@@ -211,8 +211,10 @@ fn event_loop(
     let mut next_snapshot = rt.clock.now();
     while !stop.load(Ordering::Relaxed) {
         // Drain everything that is ready. The cap keeps timers, snapshots and signals responsive under load.
+        let mut backlog = false;
         for _ in 0..256 {
-            if !rt.poll().map_err(|e| Error::runtime("packet loop", e))? {
+            backlog = rt.poll().map_err(|e| Error::runtime("packet loop", e))?;
+            if !backlog {
                 break;
             }
         }
@@ -242,7 +244,8 @@ fn event_loop(
             }
         }
         let wake = rt.node.next_timeout().min(next_snapshot);
-        let sleep = wake.since(now.mono).min(MAX_SLEEP);
+        // The poller is edge-triggered: what the cap left behind raises no new event, so do not sleep on it.
+        let sleep = if backlog { Duration::ZERO } else { wake.since(now.mono).min(MAX_SLEEP) };
         match poll.poll(&mut events, Some(sleep)) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
