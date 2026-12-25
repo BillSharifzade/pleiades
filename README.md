@@ -106,7 +106,38 @@ The ping loss figures come from 300 pings each, so they differ by a few points f
 
 ## Measured results
 
-RESULTS_BENCH
+Reproduce with `scripts/bench.sh` (add `WG=/path/to/wg` to include kernel WireGuard). It builds the release binary, runs the protocol core with no system calls, then builds two network namespaces joined by a veth pair and measures the same TCP transfer (a Python sender and receiver, three alternating rounds of 5 s per path), 500 pings and the daemons' CPU time. Everything runs in a private user and network namespace, and it finishes in about two minutes.
+
+**Conditions, which matter.** The figures below come from one run on an Intel i7-13620H laptop (Linux 7.3.9), restricted to 6 of its 16 threads at low priority, while other programs kept all 16 busy: the load average was 26 at the start and 24 at the end. Between rounds of the same path, throughput varied by an order of magnitude (the bare veth pair ran between 1.7 and 18.6 Gbit/s), so treat the throughput column as "what a starved process got", not as what the code can do. An earlier run of an earlier build of the same script, at a load of about 15, gave 1.8 Gbit/s through pleiades. I did not tune either side. Kernel WireGuard is `wg` 1.0.20260223 from the Arch package, with the same MTU of 1420.
+
+```
+== protocol core, no system calls (examples/core_bench.rs)
+handshake_cpu_us=3141.5            # a full handshake, both sides
+handshakes_per_s_per_core=318
+cipher_seal_gbit_s=1.55            # ChaCha20-Poly1305 alone, 1408-byte messages
+cipher_open_gbit_s=1.67
+encrypt_ns_per_packet=17033        # the whole send path for a 1400-byte packet
+decrypt_ns_per_packet=17149        # the whole receive path
+encrypt_gbit_s=0.66
+decrypt_gbit_s=0.65
+
+== results (load average now: 24.05 25.28 26.47; 3 rounds of 5 s per path)
+| path               |   Gbit/s |       range | ping avg ms | ping max ms |
+| veth, no tunnel    |    10.91 | 1.676-18.617 |      0.028 |      0.054 |
+| pleiades           |     0.16 | 0.129-0.207 |      0.122 |      0.563 |
+| kernel WireGuard   |    0.711 | 0.697-0.862 |      0.175 |      0.522 |
+
+added ping latency, pleiades over veth: 0.094 ms
+handshake as measured by the initiator: 10.995 ms; both nodes connected 2395 ms after the processes started
+pleiades CPU while carrying TCP: 7.5 s for 0.32 GB, both daemons together: 23.63 CPU-seconds per GB
+```
+
+What can be said from this:
+
+* The cipher is the largest single cost. It alone runs at 1.6 Gbit/s on this loaded machine and the whole packet path at 0.65 Gbit/s. I have not profiled the difference, and at this load two consecutive loops of the same work differ by a similar amount. The daemon is single-threaded with one system call per packet, so it will not match a kernel implementation that spreads work over cores.
+* On this run kernel WireGuard carried more traffic than pleiades, and pleiades added about 0.09 ms to a ping on the same host. Neither number is reliable at this load.
+* The initiator saw a handshake complete in 11 ms, against 3 ms of CPU for both sides in the core benchmark.
+* The ping columns are 500 pings 10 ms apart, sent while the paths carried no other traffic.
 
 ## Design decisions
 
