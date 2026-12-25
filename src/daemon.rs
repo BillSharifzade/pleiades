@@ -130,11 +130,17 @@ pub fn default_control_path(iface: &str) -> PathBuf {
     dir.join(format!("pleiades-{iface}.sock"))
 }
 
-/// Writes `bytes` to `path` through a temporary file and a rename.
+/// Writes `bytes` to `path` through a temporary file and a rename. The file and then the directory are
+/// synced, so after a crash or a power cut `path` holds the old content or the new, never an empty file.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    use std::io::Write;
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| Error::io(&tmp, e))?;
-    std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))
+    let mut file = std::fs::File::create(&tmp).map_err(|e| Error::io(&tmp, e))?;
+    file.write_all(bytes).and_then(|()| file.sync_all()).map_err(|e| Error::io(&tmp, e))?;
+    drop(file);
+    std::fs::rename(&tmp, path).map_err(|e| Error::io(path, e))?;
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| Error::io(dir, e))
 }
 
 /// Runs the daemon until `stop` is set or a fatal I/O error occurs.
@@ -263,5 +269,28 @@ fn report(e: &Event) {
         Event::ListAccepted(v) => info!("member list v{v} accepted"),
         Event::ListRejected(why) => warn!("member list refused: {why}"),
         Event::Evicted => warn!("this node was removed from the network"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_writes_replace_the_file_and_leave_no_temporary() {
+        let dir = std::env::temp_dir().join(format!("pleiades-atomic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("members.list");
+        write_atomically(&path, b"first").unwrap();
+        write_atomically(&path, b"second, and longer").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second, and longer");
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("members.list")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn atomic_writes_report_a_missing_directory() {
+        assert!(write_atomically(Path::new("/nonexistent-pleiades-dir/members.list"), b"x").is_err());
     }
 }

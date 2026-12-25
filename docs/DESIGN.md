@@ -172,7 +172,8 @@ only increase.
 whole list in chunks over the encrypted session, at most once every 2 s per peer. A node that adopts a new
 list pushes it at once to every connected peer that is behind. A receiving node reassembles chunks (one
 assembly per peer, 10 s timeout, size capped), verifies the signature, and refuses anything not newer than
-its own version. The daemon writes an adopted list to its `--members` file through a rename.
+its own version. The daemon writes an adopted list to its `--members` file through a temporary file that is
+synced, a rename, and a sync of the directory, so after a power cut the file holds the old list or the new one.
 
 **Removal.** When a list drops a member, every node that adopts it first sends that member the new list
 one last time over their live session, then deletes its sessions and forgets it. From then on its
