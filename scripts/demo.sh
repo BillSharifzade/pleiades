@@ -75,8 +75,8 @@ done
 sleep 25
 
 if [ -n "${SHOT:-}" ]; then
-  W=${SHOT_WIDTH:-1280}
-  H=${SHOT_HEIGHT:-860}
+  W=${SHOT_WIDTH:-1000}
+  H=${SHOT_HEIGHT:-600}
   in_ns 1 google-chrome-stable --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
     --user-data-dir="$WORK/chrome" --window-size="$W,$H" --timeout=7000 \
     --screenshot="$SHOT" "http://127.0.0.1:41601/" >/dev/null 2>&1
