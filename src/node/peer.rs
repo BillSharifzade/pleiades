@@ -65,6 +65,8 @@ pub(crate) struct Flight {
     pub(crate) retry_at: Time,
     pub(crate) attempt: u32,
     pub(crate) cookie_used: bool,
+    /// Responses that carried a valid mac1 but did not authenticate.
+    pub(crate) bad_responses: u8,
 }
 
 /// A member list being received in chunks.

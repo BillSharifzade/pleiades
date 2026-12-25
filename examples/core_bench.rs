@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rounds = 300u64;
     let t = Instant::now();
     for i in 0..rounds {
-        let (init, m1) = noise::initiate(&a, b.public(), [i as u8; 32], i)?;
+        let (mut init, m1) = noise::initiate(&a, b.public(), [i as u8; 32], i)?;
         let (m2, keys_b) = noise::accept(&b, [7; 32], &m1)?.respond()?;
         let keys_a = init.finish(&m2)?;
         black_box((keys_a, keys_b));
@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("handshake_cpu_us={:.1}", per * 1e6);
 
     // The cipher alone, for reference: ChaCha20-Poly1305 over 1424 bytes (a 1400-byte packet plus framing).
-    let (init, m1) = noise::initiate(&a, b.public(), [5; 32], 1)?;
+    let (mut init, m1) = noise::initiate(&a, b.public(), [5; 32], 1)?;
     let (m2, keys_b) = noise::accept(&b, [6; 32], &m1)?.respond()?;
     let keys_a = init.finish(&m2)?;
     let plain = [0x5a_u8; 1408];

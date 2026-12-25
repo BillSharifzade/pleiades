@@ -83,6 +83,15 @@ once each way, at most four handshakes happen, and no handshake follows later. T
 start, a member starts a handshake on its own only if the other has an endpoint and either it has none or its
 key is the lower of the two; otherwise it waits for traffic.
 
+**Forged responses.** A response is accepted for processing if its `mac1` is valid (which needs only the
+initiator's public key) and its receiver index names a handshake in flight (the index is visible on the
+path). Anyone who can see the initiation can therefore send a response that gets that far. It fails
+authentication, and the handshake state is kept, because `snow` restores its state when a message is
+refused; only the bad message is dropped (`a_forged_response_does_not_spoil_the_handshake`). Each such
+message costs two Diffie-Hellman operations, so after 8 failures in one attempt further responses to it are
+dropped unread; the next retry starts a fresh attempt with a new index. An attacker who can also drop the
+genuine response can still stop the handshake, as with any on-path attacker.
+
 **Retries.** An unanswered initiation is repeated with a new ephemeral key and timestamp after 2 s, then
 4, 8, 16 s, until 60 s have passed. After that the peer is reported `unreachable` and a member that
 connects eagerly tries again every 30 s. Packets for a peer without a session wait in a queue of 32; older
@@ -240,7 +249,8 @@ for that key at that address.
 
 Can: drop or delay traffic; fill a node's handshake budget so that members need an extra round trip, or
 saturate the hard cap with enough real source addresses (per-address limit 2/s); redirect a peer's replies
-briefly by racing an intercepted packet from another address (section 7).
+briefly by racing an intercepted packet from another address (section 7). Cannot stop two nodes from connecting by racing a forged
+response against the genuine one (section 3); to stop a handshake an attacker has to drop the genuine packets.
 
 ### Malicious member
 

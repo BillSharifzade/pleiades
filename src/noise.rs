@@ -73,7 +73,7 @@ impl Identity {
 }
 
 /// The initiator's half-finished handshake.
-pub struct Initiating(HandshakeState);
+pub struct Initiating(Option<HandshakeState>);
 
 /// Starts a handshake towards `remote`. `timestamp_ms` travels encrypted in
 /// message 1 and lets the responder refuse replays.
@@ -89,17 +89,23 @@ pub fn initiate(
     if n != NOISE_INIT_LEN {
         return Err(NoiseError);
     }
-    Ok((Initiating(hs), msg))
+    Ok((Initiating(Some(hs)), msg))
 }
 
 impl Initiating {
     /// Processes message 2 and yields the transport keys.
-    pub fn finish(mut self, msg2: &[u8]) -> Result<Keys, NoiseError> {
+    ///
+    /// A message that fails authentication leaves the handshake as it was, so a forged message
+    /// cannot spoil the attempt and the genuine reply can still complete it. Once a message has
+    /// authenticated, the state is spent whatever the outcome.
+    pub fn finish(&mut self, msg2: &[u8]) -> Result<Keys, NoiseError> {
+        let hs = self.0.as_mut().ok_or(NoiseError)?;
         let mut payload = [0u8; 16];
-        if self.0.read_message(msg2, &mut payload)? != 0 {
+        if hs.read_message(msg2, &mut payload)? != 0 {
+            self.0 = None;
             return Err(NoiseError);
         }
-        Keys::from_handshake(self.0)
+        Keys::from_handshake(self.0.take().ok_or(NoiseError)?)
     }
 }
 
@@ -236,7 +242,7 @@ mod tests {
     fn handshake_agrees_on_keys_and_identities() {
         let n = net(1);
         let (a, b) = (id(1, &n), id(2, &n));
-        let (init, m1) = initiate(&a, b.public(), [1; 32], 1234).unwrap();
+        let (mut init, m1) = initiate(&a, b.public(), [1; 32], 1234).unwrap();
         let acc = accept(&b, [2; 32], &m1).unwrap();
         assert_eq!((acc.remote, acc.timestamp_ms), (*a.public(), 1234));
         let (m2, kb) = acc.respond().unwrap();

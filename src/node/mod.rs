@@ -50,6 +50,8 @@ const WARMUP_GAP: Duration = Duration::from_secs(1);
 const MAX_REPORT_LINKS: usize = 40;
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 const ASSEMBLY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Responses that fail authentication, per handshake attempt, before further ones are ignored.
+const MAX_BAD_RESPONSES: u8 = 8;
 const IP_LIMITER_CAP: usize = 4096;
 
 /// Something worth telling the operator.
@@ -441,10 +443,15 @@ impl Node {
             self.stats.drop_unknown_session += 1;
             return;
         };
-        let Some(hs) = flight.hs.take() else { return };
+        let Some(hs) = flight.hs.as_mut() else { return };
+        // A response needs only the initiator's public key and a visible index to look plausible, so a forged
+        // one is dropped and the attempt stands. Each costs two Diffie-Hellman operations, hence the cap.
+        if flight.bad_responses >= MAX_BAD_RESPONSES {
+            self.stats.drop_handshake_failed += 1;
+            return;
+        }
         let Ok(keys) = hs.finish(r.noise) else {
-            // The handshake state is spent; start over at the next timeout.
-            flight.retry_at = now;
+            flight.bad_responses += 1;
             self.stats.drop_handshake_failed += 1;
             return;
         };
@@ -781,6 +788,7 @@ impl Node {
             retry_at: now + backoff,
             attempt,
             cookie_used: false,
+            bad_responses: 0,
         });
         if let Some(old) = old {
             self.by_index.remove(&old.idx);

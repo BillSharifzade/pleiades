@@ -853,3 +853,42 @@ mod addresses {
         check(&sim, &[(0, ip(1)), (1, ip(2)), (2, ip(3))], &[(0, ip(1)), (2, ip(3)), (3, ip(2))]);
     }
 }
+
+#[test]
+fn a_forged_response_does_not_spoil_the_handshake() {
+    let sim = Sim::new(2, fast(), 7);
+    let list = sim.list(1, 2, &[]);
+    let now = sim.clock.read();
+    let mk =
+        |i: usize| crate::node::Node::new(fast(), sim.secret(i), sim.network, &list, now, [i as u8 + 1; 32]).unwrap();
+    let (mut a, mut b) = (mk(0), mk(1));
+    let (ea, eb) = (Sim::endpoint_of(0), Sim::endpoint_of(1));
+
+    // a starts a handshake towards b by having a packet to send.
+    let mut out = Output::new();
+    a.handle_packet(now, &crate::node::build_ipv4_udp(Sim::addr_of(0), Sim::addr_of(1), 1, 2, b"hi"), &mut out);
+    let init: Vec<u8> = out.datagrams().map(|(_, d)| d.to_vec()).next().expect("an initiation");
+    let a_index = u32::from_be_bytes(init[1..5].try_into().unwrap());
+
+    // b answers it.
+    let mut out = Output::new();
+    b.handle_datagram(now, ea, &init, &mut out);
+    let genuine: Vec<u8> = out.datagrams().map(|(_, d)| d.to_vec()).next().expect("a response");
+
+    // A forger who saw the initiation can build a response a accepts as plausible: the receiver index is on the
+    // path and mac1 needs only a's public key. It arrives first.
+    let mut forged = Vec::new();
+    crate::wire::encode_resp(&mut forged, 99, a_index, &[0x5a; 48], a.public());
+    for _ in 0..3 {
+        let mut out = Output::new();
+        a.handle_datagram(now, eb, &forged, &mut out);
+        assert_eq!(out.datagrams().count(), 0, "a forged response gets no answer");
+    }
+    assert_eq!(a.stats().drop_handshake_failed, 3);
+    assert_eq!(a.stats().handshakes_completed, 0);
+
+    let mut out = Output::new();
+    a.handle_datagram(now, eb, &genuine, &mut out);
+    assert_eq!(a.stats().handshakes_completed, 1, "the genuine response still completes the handshake");
+    assert_eq!(a.stats().handshakes_started, 1, "and no second handshake was needed");
+}
