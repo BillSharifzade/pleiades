@@ -77,7 +77,9 @@ members=()
 members_wo4=()
 for i in $(seq 1 $N); do
   pub=$("$BIN" keygen "$WORK/n$i.key")
-  spec="n$i=$pub@10.77.0.$i@192.168.50.$i:51820"
+  # n4 is listed without an endpoint, like a machine behind NAT: it can dial the others but nobody can dial it.
+  spec="n$i=$pub@10.77.0.$i"
+  [ "$i" -ne 4 ] && spec="$spec@192.168.50.$i:51820"
   members+=(--member "$spec")
   [ "$i" -ne 4 ] && members_wo4+=(--member "$spec")
 done
@@ -91,7 +93,7 @@ for i in $(seq 1 $N); do cp "$WORK/list1.signed" "$WORK/m$i.signed"; done
 # --- 1. the mesh forms ------------------------------------------------------------------------
 for i in $(seq 1 $N); do start_node "$i"; done
 wait_for "all nodes to see all peers connected" 60 all_connected
-log "1. mesh formed: every node connected to the other $((N - 1))"
+log "1. mesh formed: every node connected to the other $((N - 1)), including n4, which has no endpoint in the list"
 
 # --- 2. ping, every ordered pair --------------------------------------------------------------
 for i in $(seq 1 $N); do

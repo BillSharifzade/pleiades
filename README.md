@@ -87,14 +87,14 @@ cargo run --example in_memory
 
 **The binary.** `tests/cli.rs` runs `pleiades` itself: key files and their permissions, signing, verifying, tampered and truncated lists, bad member specs, and `up`, `status` and `push` failing with one readable line and exit status 1.
 
-**End to end.** `tests/netns.rs` builds four network namespaces joined by a bridge inside one unprivileged user namespace, starts four daemons, and uses `ping` and a TCP transfer checked by SHA-256. It adds delay and loss with `tc netem`, removes a member by giving one node one file, and restarts a node. If the machine forbids unprivileged namespaces it prints a `SKIPPED` line and passes. A run on this machine:
+**End to end.** `tests/netns.rs` builds four network namespaces joined by a bridge inside one unprivileged user namespace, starts four daemons, and uses `ping` and a TCP transfer checked by SHA-256. It adds delay and loss with `tc netem`, removes a member by giving one node one file, and restarts a node. One of the four has no endpoint in the list, like a machine behind NAT, so it dials out and the others cannot dial it. If the machine forbids unprivileged namespaces it prints a `SKIPPED` line and passes. A run on this machine:
 
 ```
-e2e: 1. mesh formed: every node connected to the other 3
+e2e: 1. mesh formed: every node connected to the other 3, including n4, which has no endpoint in the list
 e2e: 2. ping works between all 12 ordered pairs
-e2e: 3. two 16 MiB TCP transfers verified by SHA-256 (OK 16777216 bytes in 1.95s; OK 16777216 bytes in 1.94s)
-e2e: 4. 2 ms delay and 1% loss on every interface: ping loss 1.66667% on the bare network, 4% through the mesh
-e2e:    8 MiB TCP transfer under loss verified (OK 8388608 bytes in 10.69s)
+e2e: 3. two 16 MiB TCP transfers verified by SHA-256 (OK 16777216 bytes in 0.45s; OK 16777216 bytes in 0.48s)
+e2e: 4. 2 ms delay and 1% loss on every interface: ping loss 5.33333% on the bare network, 3.66667% through the mesh
+e2e:    8 MiB TCP transfer under loss verified (OK 8388608 bytes in 8.63s)
 e2e: 5. list v2 given to n1 only reached n2 and n3; n4 is cut off, n1-n3 still talk
 e2e: 6. a restarted node rejoined, with the list it had saved
 e2e: all checks passed
