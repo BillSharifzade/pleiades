@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.98"
 description = "A small encrypted mesh network: signed member lists, Noise IK sessions, direct UDP, a live constellation view."
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/BillSharifzade/pleiades"
 readme = "README.md"
 keywords = ["vpn", "mesh", "noise", "tun", "networking"]
 categories = ["network-programming", "command-line-utilities"]
